@@ -999,7 +999,7 @@ impl State {
             .width(Length::Fill)
             .into()
         };
-        let page = column![self.header(narrow), self.share_panel(), body]
+        let page = column![self.header(narrow), body]
             .spacing(12)
             .width(Length::Fill);
         let frame = container(page.padding(16))
@@ -1051,8 +1051,8 @@ impl State {
         let controls = row![
             labeled_input("Listen address", &self.bind_text, Message::BindChanged, Length::Fixed(130.0)),
             labeled_input("Port", &self.port_text, Message::PortChanged, Length::Fixed(72.0)),
-            accent_button("Listen", Message::Listen),
-            ghost_button(if self.show_settings { "Back" } else { "Settings" }, Message::ToggleSettings),
+            field_button("Listen", Message::Listen, true),
+            field_button(if self.show_settings { "Back" } else { "Settings" }, Message::ToggleSettings, false),
         ]
         .spacing(8)
         .align_y(Alignment::End);
@@ -1070,13 +1070,13 @@ impl State {
     fn share_panel(&self) -> Element<'_, Message> {
         let snap = self.relay.snapshot();
         let status = if !self.config.share {
-            "Off. Only BandTime hears WS. Turn this on to repeat messages to other programs.".to_string()
+            "Off. Only BandTime hears WSJT-X (WS). Turn this on to repeat messages to other programs.".to_string()
         } else if self.config.shares.is_empty() {
             "On, but no program has a usable port yet.".to_string()
         } else {
             let ws = match snap.ws {
-                Some(addr) => format!("Sending answers back to WS at {addr}"),
-                None => "Waiting for the first message from WS".to_string(),
+                Some(addr) => format!("Sending answers back to WSJT-X (WS) at {addr}"),
+                None => "Waiting for the first message from WSJT-X (WS)".to_string(),
             };
             let err = if snap.last_error.is_empty() {
                 String::new()
@@ -1119,7 +1119,7 @@ impl State {
                 row![
                     check_row(
                         self.config.share,
-                        "Share WS messages with other programs",
+                        "Share WSJT-X (WS) messages with other programs",
                         Message::ShareToggle,
                     ),
                     iced::widget::space().width(Length::Fill),
@@ -1127,10 +1127,10 @@ impl State {
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center),
-                text("Listen address is where BandTime waits. Use 127.0.0.1 when WS is on this computer, or 0.0.0.0 for every address on this computer. The port must match WS → Settings → Reporting. WS can only send to one place, so other programs each get their own port in the list.")
+                text("Listen address is where BandTime waits. Use 127.0.0.1 when WSJT-X (WS) is on this computer, or 0.0.0.0 for every address on this computer. The port must match WSJT-X (WS) → Settings → Reporting. WSJT-X (WS) can only send to one place, so other programs each get their own port in the list.")
                     .size(13)
                     .color(MUTED),
-                text("BandTime repeats every message to those programs, and sends their answers back to WS. Logging, calling a station, and halt-transmit keep working. BandTime still answers WS itself, including while you step the clock.")
+                text("BandTime repeats every message to those programs, and sends their answers back to WSJT-X (WS). Logging, calling a station, and halt-transmit keep working. BandTime still answers WSJT-X (WS) itself, including while you step the clock.")
                     .size(13)
                     .color(MUTED),
                 programs,
@@ -1201,16 +1201,12 @@ impl State {
         let meter: Element<'_, Message> = if let Some(handle) = &self.meter {
             image(handle.clone())
                 .width(Length::Fill)
-                .height(200)
+                .height(220)
                 .content_fit(iced::ContentFit::Contain)
                 .into()
         } else {
             iced::widget::Space::new().height(168).into()
         };
-
-        let logs = column(self.log.iter().map(|line| {
-            text(line.clone()).size(12).font(MONO).color(MUTED).into()
-        }));
 
         let content = column![
                 text("AVERAGE DT").size(12).font(sans_bold()).color(ACCENT),
@@ -1258,19 +1254,10 @@ impl State {
                 .width(Length::Fill),
                 text("Manual nudge, milliseconds").size(12).color(MUTED),
                 ntp,
-                check_row(self.config.trim_outliers, "Trim outliers", Message::Trim),
-                check_row(
-                    self.config.exclude_low_confidence,
-                    "Ignore low confidence",
-                    Message::ExcludeLow,
-                ),
                 text(format!("Window {} min", self.config.max_age_secs / 60)).size(13).color(MUTED),
                 slider(1.0f32..=30.0, (self.config.max_age_secs / 60) as f32, Message::Age).step(1.0_f32),
                 text(format!("Max {} decodes per station", self.config.per_station)).size(13).color(MUTED),
                 slider(1.0f32..=12.0, self.config.per_station as f32, Message::PerStation).step(1.0_f32),
-                iced::widget::Space::new().height(6),
-                text("Steps").size(12).font(sans_bold()).color(MUTED),
-                logs,
             ]
             .spacing(8)
             .padding(16)
@@ -1294,8 +1281,12 @@ impl State {
 
     fn settings_page(&self) -> Element<'_, Message> {
         let selected = self.zones.iter().find(|z| *z == &self.config.timezone);
+        let logs = column(self.log.iter().map(|line| {
+            text(line.clone()).size(12).font(MONO).color(MUTED).into()
+        }));
         let page = column![
             text("SETTINGS").size(12).font(sans_bold()).color(ACCENT),
+            self.share_panel(),
             text("Location").size(16).font(sans_bold()).color(FG),
             text("Atomic time is the same everywhere. The time zone only decides what the local clock shows.")
                 .size(13)
@@ -1349,13 +1340,25 @@ impl State {
             text("100 ms is the usual target and is the default. 50 ms is tighter. Green on the meter is this band. The scale still runs from −200 ms to +200 ms.")
                 .size(12)
                 .color(MUTED),
-            ghost_button("Back to the band", Message::ToggleSettings),
+            text("Decodes").size(16).font(sans_bold()).color(FG),
+            check_row(self.config.trim_outliers, "Trim outliers", Message::Trim),
+            check_row(
+                self.config.exclude_low_confidence,
+                "Ignore low confidence",
+                Message::ExcludeLow,
+            ),
+            text("Trim outliers sets aside decodes that are wildly off. Ignore low confidence leaves out the faint ones WSJT-X marks.")
+                .size(12)
+                .color(MUTED),
+            accent_button_fill("Back to the band", Message::ToggleSettings),
+            text("Steps").size(12).font(sans_bold()).color(MUTED),
+            logs,
         ]
         .spacing(8)
         .padding(16)
         .width(Length::Fill);
 
-        container(scrollable(page).height(Length::Fill).width(Length::Fill))
+        container(scrollable(page).spacing(0).height(Length::Fill).width(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_| card_style())
@@ -1532,6 +1535,7 @@ fn labeled_input_at<'a>(
             .on_input(on_input)
             .width(width)
             .size(13)
+            .line_height(1.3)
             .padding([6, 8])
             .font(MONO),
     ]
@@ -1647,23 +1651,46 @@ fn nudge_button(label: &str, msg: Message) -> Element<'static, Message> {
         .into()
 }
 
+fn field_button(label: &str, msg: Message, accent: bool) -> Element<'static, Message> {
+    let ink = if accent { ACCENT_INK } else { FG };
+    button(
+        text(label.to_string())
+            .size(13)
+            .line_height(1.3)
+            .font(if accent { sans_bold() } else { SANS })
+            .color(ink),
+    )
+    .on_press(msg)
+    .padding([6, 12])
+    .style(move |_theme, status| if accent { accent_style(status) } else { ghost_style(status) })
+    .into()
+}
+
+fn ghost_style(status: button::Status) -> button::Style {
+    let bg = match status {
+        button::Status::Hovered => Color::from_rgb8(0x2e, 0x36, 0x24),
+        _ => SURFACE_2,
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: FG,
+        border: border(6.0, LINE),
+        ..button::Style::default()
+    }
+}
+
 fn ghost_button(label: &str, msg: Message) -> Element<'static, Message> {
-    button(text(label.to_string()).size(13).color(FG))
-        .on_press(msg)
-        .padding([8, 10])
-        .style(|_theme, status| {
-            let bg = match status {
-                button::Status::Hovered => Color::from_rgb8(0x2e, 0x36, 0x24),
-                _ => SURFACE_2,
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                text_color: FG,
-                border: border(6.0, LINE),
-                ..button::Style::default()
-            }
-        })
-        .into()
+    button(
+        text(label.to_string())
+            .size(13)
+            .line_height(1.3)
+            .font(SANS)
+            .color(FG),
+    )
+    .on_press(msg)
+    .padding([6, 12])
+    .style(|_theme, status| ghost_style(status))
+    .into()
 }
 
 fn row_button(selected: bool, status: button::Status) -> button::Style {

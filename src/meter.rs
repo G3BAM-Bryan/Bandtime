@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 use fontdue::{Font, FontSettings};
 use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-pub const WIDTH: u32 = 680;
-pub const HEIGHT: u32 = 400;
+pub const WIDTH: u32 = 760;
+pub const HEIGHT: u32 = 420;
 
 const FONT_BYTES: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf");
 
@@ -16,9 +16,9 @@ const FONT_BYTES: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf")
 pub fn draw(dt_ms: Option<f32>, band_ms: f32) -> Vec<u8> {
     let mut pixmap = Pixmap::new(WIDTH, HEIGHT).expect("meter pixmap");
     let cx = WIDTH as f32 / 2.0;
-    let cy = 312.0;
-    let outer = 268.0;
-    let inner = 196.0;
+    let cy = 352.0;
+    let outer = 330.0;
+    let inner = 250.0;
     let mid = (outer + inner) / 2.0;
     let band = band_ms.clamp(10.0, 190.0);
 
@@ -37,48 +37,48 @@ pub fn draw(dt_ms: Option<f32>, band_ms: f32) -> Vec<u8> {
 
     let font = font();
     let label = color(0xe8, 0xea, 0xe4);
-    let label_r = inner - 36.0;
-    blit(font, &mut pixmap, "0", cx, cy - label_r, 26.0, label, Align::Center);
+    let label_r = inner - 46.0;
+    blit(font, &mut pixmap, "0 ms", cx, cy - label_r, 22.0, label, Align::Center);
     blit(
         font,
         &mut pixmap,
-        &signed(band),
+        &with_ms(band),
         cx + label_r * angle(band).cos(),
-        cy - label_r * angle(band).sin() + 8.0,
-        24.0,
+        cy - label_r * angle(band).sin() + 6.0,
+        20.0,
         label,
         Align::Center,
     );
     blit(
         font,
         &mut pixmap,
-        &signed(-band),
+        &with_ms(-band),
         cx + label_r * angle(-band).cos(),
-        cy - label_r * angle(-band).sin() + 8.0,
-        24.0,
+        cy - label_r * angle(-band).sin() + 6.0,
+        20.0,
         label,
         Align::Center,
     );
-    let end_y = cy - (outer - 6.0) * angle(-200.0).sin() + 34.0;
+    let end_y = cy - inner * angle(-200.0).sin() + 74.0;
     blit(
         font,
         &mut pixmap,
-        "−200",
-        cx + outer * angle(-200.0).cos() - 8.0,
+        "−200 ms",
+        cx + ((outer + inner) / 2.0) * angle(-200.0).cos(),
         end_y,
-        26.0,
+        22.0,
         label,
-        Align::Right,
+        Align::Center,
     );
     blit(
         font,
         &mut pixmap,
-        "+200",
-        cx + outer * angle(200.0).cos() + 8.0,
+        "+200 ms",
+        cx + ((outer + inner) / 2.0) * angle(200.0).cos(),
         end_y,
-        26.0,
+        22.0,
         label,
-        Align::Left,
+        Align::Center,
     );
 
     let shown = dt_ms.unwrap_or(0.0).clamp(-200.0, 200.0);
@@ -207,23 +207,24 @@ fn polar(cx: f32, cy: f32, radius: f32, ms: f32) -> (f32, f32) {
     (cx + radius * ang.cos(), cy - radius * ang.sin())
 }
 
-/// −200 ms is just above due west, 0 is straight up, +200 ms is just above due east.
+/// −200 ms is raised above due west, 0 is straight up, +200 ms is raised above due east.
+/// The arc is a shallow smile, not a semicircle.
 pub fn angle(ms: f32) -> f32 {
     let t = (ms.clamp(-200.0, 200.0) + 200.0) / 400.0;
-    let lift = 16.0_f32.to_radians();
+    let lift = 46.0_f32.to_radians();
     let start = std::f32::consts::PI - lift;
     let end = lift;
     start + (end - start) * t
 }
 
-fn signed(ms: f32) -> String {
+fn with_ms(ms: f32) -> String {
     let n = ms.round() as i32;
     if n > 0 {
-        format!("+{n}")
+        format!("+{n} ms")
     } else if n < 0 {
-        format!("−{}", -n)
+        format!("−{} ms", -n)
     } else {
-        "0".to_string()
+        "0 ms".to_string()
     }
 }
 
@@ -235,6 +236,7 @@ fn color_a(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::from_rgba8(r, g, b, a)
 }
 
+#[allow(dead_code)]
 enum Align {
     Left,
     Center,
