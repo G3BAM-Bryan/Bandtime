@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=BandTime
+GenericName=FT8 clock sync
+Comment=Average WSJT-X DT and sync the system clock to the band
+Exec=bandtime
+Icon=bandtime
+Terminal=false
+Categories=Utility;HamRadio;Network;
+Keywords=FT8;FT4;WSJT-X;WSJT;DT;clock;time;ham;radio;
+StartupNotify=true
+StartupWMClass=bandtime
+X-KDE-PluginInfo-Author=G3BAM

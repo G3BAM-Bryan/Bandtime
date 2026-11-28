@@ -1,0 +1,1687 @@
+//! BandTime window: WSJT-X decodes, the average DT, and a clock step.
+
+use bandtime::clock::{self, MAX_STEP_SECS};
+use bandtime::config::{self, Config};
+use bandtime::listener::{self, Listener, NetEvent};
+use bandtime::meter;
+use bandtime::protocol::{self, Decode};
+use bandtime::stats::{self, Estimate, Sample, StatsOpts};
+use iced::widget::{
+    button, checkbox, column, container, image, pick_list, responsive, row, scrollable, slider, text,
+    text_input,
+};
+use iced::{
+    Alignment, Background, Border, Color, Element, Font, Length, Subscription, Task, Theme,
+};
+use std::collections::VecDeque;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SANS: Font = Font::with_name("Liberation Sans");
+const MONO: Font = Font::with_name("Liberation Mono");
+
+fn sans_bold() -> Font {
+    Font {
+        weight: iced::font::Weight::Bold,
+        ..SANS
+    }
+}
+
+const BG: Color = Color::from_rgb8(0x10, 0x13, 0x0e);
+const SURFACE: Color = Color::from_rgb8(0x19, 0x1e, 0x14);
+const SURFACE_2: Color = Color::from_rgb8(0x23, 0x2a, 0x1b);
+const FG: Color = Color::from_rgb8(0xe7, 0xee, 0xdc);
+const MUTED: Color = Color::from_rgb8(0x9a, 0xa5, 0x8c);
+const LINE: Color = Color::from_rgb8(0x31, 0x38, 0x28);
+const ACCENT: Color = Color::from_rgb8(0xd6, 0xf1, 0x5a);
+const ACCENT_INK: Color = Color::from_rgb8(0x1a, 0x22, 0x08);
+const AMBER: Color = Color::from_rgb8(0xf0, 0xc1, 0x4a);
+const SELECT: Color = Color::from_rgb8(0x2c, 0x3a, 0x18);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoMode {
+    Sec30,
+    Sec60,
+    Min5,
+    Min10,
+    Drift,
+}
+
+impl AutoMode {
+    const ALL: [AutoMode; 5] = [
+        AutoMode::Sec30,
+        AutoMode::Sec60,
+        AutoMode::Min5,
+        AutoMode::Min10,
+        AutoMode::Drift,
+    ];
+
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "30s" => Self::Sec30,
+            "5m" => Self::Min5,
+            "10m" => Self::Min10,
+            "drift" => Self::Drift,
+            _ => Self::Sec60,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Sec30 => "30s",
+            Self::Sec60 => "60s",
+            Self::Min5 => "5m",
+            Self::Min10 => "10m",
+            Self::Drift => "drift",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Sec30 => "Every 30 s",
+            Self::Sec60 => "Every 60 s",
+            Self::Min5 => "Every 5 min",
+            Self::Min10 => "Every 10 min",
+            Self::Drift => "When the average leaves the band",
+        }
+    }
+
+    fn wait_ms(self) -> u64 {
+        match self {
+            Self::Sec30 => 30_000,
+            Self::Sec60 => 60_000,
+            Self::Min5 => 5 * 60_000,
+            Self::Min10 => 10 * 60_000,
+            Self::Drift => 20_000,
+        }
+    }
+}
+
+impl std::fmt::Display for AutoMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HoldChoice {
+    Ms100,
+    Ms50,
+}
+
+impl HoldChoice {
+    const ALL: [HoldChoice; 2] = [HoldChoice::Ms100, HoldChoice::Ms50];
+
+    fn from_ms(ms: u16) -> Self {
+        if ms == 50 { Self::Ms50 } else { Self::Ms100 }
+    }
+
+    fn ms(self) -> u16 {
+        match self {
+            Self::Ms100 => 100,
+            Self::Ms50 => 50,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ms100 => "±100 ms",
+            Self::Ms50 => "±50 ms",
+        }
+    }
+}
+
+impl std::fmt::Display for HoldChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+const ZONES: &[&str] = &[
+    "Europe/London",
+    "Europe/Dublin",
+    "Europe/Lisbon",
+    "Europe/Paris",
+    "Europe/Brussels",
+    "Europe/Amsterdam",
+    "Europe/Berlin",
+    "Europe/Madrid",
+    "Europe/Rome",
+    "Europe/Zurich",
+    "Europe/Stockholm",
+    "Europe/Oslo",
+    "Europe/Copenhagen",
+    "Europe/Helsinki",
+    "Europe/Athens",
+    "Europe/Warsaw",
+    "Europe/Prague",
+    "Europe/Vienna",
+    "Europe/Bucharest",
+    "Europe/Moscow",
+    "Atlantic/Reykjavik",
+    "America/New_York",
+    "America/Toronto",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/Vancouver",
+    "America/Sao_Paulo",
+    "America/Argentina/Buenos_Aires",
+    "Pacific/Honolulu",
+    "Asia/Dubai",
+    "Asia/Kolkata",
+    "Asia/Singapore",
+    "Asia/Hong_Kong",
+    "Asia/Shanghai",
+    "Asia/Tokyo",
+    "Australia/Perth",
+    "Australia/Sydney",
+    "Pacific/Auckland",
+    "UTC",
+];
+
+fn zone_list(current: &str) -> Vec<String> {
+    let mut zones: Vec<String> = ZONES.iter().map(|z| (*z).to_string()).collect();
+    if !current.is_empty() && !zones.iter().any(|z| z == current) {
+        zones.insert(0, current.to_string());
+    }
+    zones
+}
+
+fn main() -> iced::Result {
+    let icon = iced::window::icon::from_file_data(
+        include_bytes!("../assets/bandtime-256.png"),
+        None,
+    )
+    .ok();
+    let mut window = iced::window::Settings::default();
+    window.size = iced::Size::new(1120.0, 860.0);
+    window.min_size = Some(iced::Size::new(760.0, 520.0));
+    window.icon = icon;
+    window.platform_specific.application_id = "bandtime".to_string();
+
+    iced::application(State::new, State::update, State::view)
+        .title(State::title)
+        .subscription(State::subscription)
+        .theme(State::theme)
+        .window(window)
+        .exit_on_close_request(false)
+        .font(include_bytes!("../assets/LiberationSans-Regular.ttf").as_slice())
+        .font(include_bytes!("../assets/LiberationSans-Bold.ttf").as_slice())
+        .font(include_bytes!("../assets/LiberationMono-Regular.ttf").as_slice())
+        .font(include_bytes!("../assets/LiberationMono-Bold.ttf").as_slice())
+        .default_font(SANS)
+        .centered()
+        .run()
+}
+
+struct Row {
+    id: u64,
+    decode: Decode,
+    station: String,
+    cq: bool,
+    at_ms: u64,
+}
+
+struct Pending {
+    delta: f64,
+    reason: String,
+}
+
+struct Done {
+    text: String,
+    delta: Option<f64>,
+}
+
+struct ShareDraft {
+    name: String,
+    host: String,
+    port_text: String,
+}
+
+struct State {
+    config: Config,
+    port_text: String,
+    bind_text: String,
+    multi_text: String,
+    drafts: Vec<ShareDraft>,
+    rows: VecDeque<Row>,
+    next_id: u64,
+    selected: Option<u64>,
+    link: String,
+    link_ok: bool,
+    client: String,
+    radio: String,
+    decode_count: u64,
+    ntp: Option<bool>,
+    tick: u32,
+    busy: bool,
+    last_auto_ms: u64,
+    last_hold_ms: u64,
+    notice: String,
+    log: VecDeque<String>,
+    events: Receiver<NetEvent>,
+    tx: Sender<NetEvent>,
+    listener: Option<Listener>,
+    relay: listener::Relay,
+    adjust_rx: Option<Receiver<Result<Done, String>>>,
+    show_settings: bool,
+    zones: Vec<String>,
+    zone_text: String,
+    meter_key: Option<(i32, i32, bool)>,
+    meter: Option<iced::widget::image::Handle>,
+}
+
+#[derive(Debug, Clone)]
+enum Message {
+    Tick,
+    PortChanged(String),
+    BindChanged(String),
+    MultiChanged(String),
+    Listen,
+    ShareToggle(bool),
+    ShareName(usize, String),
+    ShareHost(usize, String),
+    SharePort(usize, String),
+    ShareAdd,
+    ShareRemove(usize),
+    Select(u64),
+    SyncSelected,
+    ApplyAverage,
+    Nudge(i32),
+    ClearDecodes,
+    CqOnly(bool),
+    Trim(bool),
+    ExcludeLow(bool),
+    Smoothing(f32),
+    Age(f32),
+    PerStation(f32),
+    AutoToggle(bool),
+    AutoMode(AutoMode),
+    ToggleSettings,
+    Zone(String),
+    ZoneTyped(String),
+    ZoneApply,
+    AtomicOnStart(bool),
+    RestoreNtp(bool),
+    HoldToggle(bool),
+    HoldPicked(HoldChoice),
+    AtomicNow,
+    Shutdown,
+}
+
+impl State {
+    fn new() -> Self {
+        let mut config = config::load();
+        if config.timezone.is_empty() {
+            config.timezone = clock::system_timezone();
+        }
+        if config.hold_ms != 50 && config.hold_ms != 100 {
+            config.hold_ms = 100;
+        }
+        let zones = zone_list(&config.timezone);
+        let zone_text = config.timezone.clone();
+        let (tx, events) = mpsc::channel();
+        let drafts = config
+            .shares
+            .iter()
+            .map(|s| ShareDraft {
+                name: s.name.clone(),
+                host: s.host.clone(),
+                port_text: s.port.to_string(),
+            })
+            .collect();
+        let mut state = Self {
+            port_text: config.port.to_string(),
+            bind_text: config.bind.clone(),
+            multi_text: config.multicast.clone(),
+            drafts,
+            rows: VecDeque::new(),
+            next_id: 1,
+            selected: None,
+            link: "Starting…".into(),
+            link_ok: false,
+            client: String::new(),
+            radio: String::new(),
+            decode_count: 0,
+            ntp: clock::ntp_enabled(),
+            tick: 0,
+            busy: false,
+            last_auto_ms: now_ms(),
+            last_hold_ms: now_ms(),
+            notice: String::new(),
+            log: VecDeque::new(),
+            events,
+            tx,
+            listener: None,
+            relay: listener::Relay::new(),
+            adjust_rx: None,
+            show_settings: false,
+            zones,
+            zone_text,
+            meter_key: None,
+            meter: None,
+            config,
+        };
+        state.start_listener();
+        state.refresh_meter();
+        if state.config.atomic_on_start {
+            state.launch_atomic();
+        }
+        state
+    }
+
+    fn title(&self) -> String {
+        "BandTime".into()
+    }
+
+    fn theme(&self) -> Theme {
+        Theme::custom(
+            "BandTime".to_string(),
+            iced::theme::Palette {
+                background: BG,
+                text: FG,
+                primary: ACCENT,
+                success: ACCENT,
+                danger: AMBER,
+                warning: AMBER,
+            },
+        )
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            iced::time::every(std::time::Duration::from_millis(150)).map(|_| Message::Tick),
+            iced::window::close_requests().map(|_| Message::Shutdown),
+        ])
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Tick => {
+                self.drain();
+                self.tick = self.tick.wrapping_add(1);
+                if self.tick % 40 == 0 {
+                    self.ntp = clock::ntp_enabled();
+                }
+                if let Some(rx) = &self.adjust_rx {
+                    if let Ok(result) = rx.try_recv() {
+                        self.busy = false;
+                        self.adjust_rx = None;
+                        match result {
+                            Ok(done) => {
+                                if let Some(delta) = done.delta {
+                                    if delta.abs() > 1.0 {
+                                        self.rows.clear();
+                                        self.selected = None;
+                                    } else {
+                                        self.shift_rows(delta);
+                                    }
+                                }
+                                self.push_log(done.text);
+                                self.ntp = clock::ntp_enabled();
+                            }
+                            Err(err) => self.push_log(err),
+                        }
+                        self.refresh_meter();
+                    }
+                }
+                self.maybe_auto();
+                self.refresh_meter();
+            }
+            Message::PortChanged(v) => {
+                if v.len() <= 5 && v.chars().all(|c| c.is_ascii_digit()) {
+                    self.port_text = v;
+                }
+            }
+            Message::BindChanged(v) => self.bind_text = v,
+            Message::MultiChanged(v) => self.multi_text = v,
+            Message::Listen => {
+                self.config.bind = self.bind_text.trim().to_string();
+                self.config.multicast = self.multi_text.trim().to_string();
+                self.config.shares = self.valid_shares();
+                if let Ok(port) = self.port_text.parse::<u16>() {
+                    if port > 0 {
+                        self.config.port = port;
+                        config::save(&self.config);
+                        self.start_listener();
+                    }
+                }
+            }
+            Message::ShareToggle(on) => {
+                self.config.share = on;
+                if on && self.drafts.is_empty() {
+                    self.drafts.push(self.fresh_program(true));
+                }
+                self.commit_shares();
+            }
+            Message::ShareName(i, v) => {
+                if let Some(row) = self.drafts.get_mut(i) {
+                    if v.chars().count() <= 48 {
+                        row.name = v;
+                    }
+                }
+                self.commit_shares();
+            }
+            Message::ShareHost(i, v) => {
+                if let Some(row) = self.drafts.get_mut(i) {
+                    if v.len() <= 64 && v.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+                        row.host = v;
+                    }
+                }
+                self.commit_shares();
+            }
+            Message::SharePort(i, v) => {
+                if let Some(row) = self.drafts.get_mut(i) {
+                    if v.len() <= 5 && v.chars().all(|c| c.is_ascii_digit()) {
+                        row.port_text = v;
+                    }
+                }
+                self.commit_shares();
+            }
+            Message::ShareAdd => {
+                if self.drafts.len() < 32 {
+                    let first = self.drafts.is_empty();
+                    self.drafts.push(self.fresh_program(first));
+                    self.config.share = true;
+                    self.commit_shares();
+                }
+            }
+            Message::ShareRemove(i) => {
+                if i < self.drafts.len() {
+                    self.drafts.remove(i);
+                    self.commit_shares();
+                }
+            }
+            Message::Select(id) => self.selected = Some(id),
+            Message::SyncSelected => {
+                if let Some(row) = self.selected_row() {
+                    let delta = -row.decode.dt;
+                    let reason = format!(
+                        "{}  DT {:+.3} s",
+                        row.station,
+                        row.decode.dt
+                    );
+                    self.ask(delta, reason);
+                }
+            }
+            Message::ApplyAverage => {
+                let est = self.estimate();
+                if est.count == 0 {
+                    return Task::none();
+                }
+                let shown = est.shown(self.config.trim_outliers);
+                let delta = stats::correction_secs(shown, self.config.smoothing);
+                let reason = format!(
+                    "band average {:+.3} s × {:.0}%",
+                    shown,
+                    self.config.smoothing * 100.0
+                );
+                self.ask(delta, reason);
+            }
+            Message::Nudge(ms) => {
+                let delta = ms as f64 / 1000.0;
+                self.ask(delta, format!("manual nudge {ms:+} ms"));
+            }
+            Message::ClearDecodes => {
+                self.rows.clear();
+                self.selected = None;
+            }
+            Message::CqOnly(v) => {
+                self.config.cq_only = v;
+                config::save(&self.config);
+            }
+            Message::Trim(v) => {
+                self.config.trim_outliers = v;
+                config::save(&self.config);
+            }
+            Message::ExcludeLow(v) => {
+                self.config.exclude_low_confidence = v;
+                config::save(&self.config);
+            }
+            Message::Smoothing(v) => {
+                self.config.smoothing = v as f64;
+                config::save(&self.config);
+            }
+            Message::Age(v) => {
+                self.config.max_age_secs = (v as u64).max(1) * 60;
+                config::save(&self.config);
+            }
+            Message::PerStation(v) => {
+                self.config.per_station = v.round() as usize;
+                config::save(&self.config);
+            }
+            Message::AutoToggle(on) => {
+                self.config.auto_correct = on;
+                self.last_auto_ms = now_ms();
+                config::save(&self.config);
+            }
+            Message::AutoMode(mode) => {
+                self.config.auto_mode = mode.key().into();
+                self.last_auto_ms = now_ms();
+                config::save(&self.config);
+            }
+            Message::ToggleSettings => self.show_settings = !self.show_settings,
+            Message::Zone(zone) => self.apply_zone(zone),
+            Message::ZoneTyped(v) => {
+                if v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '+' | '-')) {
+                    self.zone_text = v;
+                }
+            }
+            Message::ZoneApply => self.apply_zone(self.zone_text.trim().to_string()),
+            Message::AtomicOnStart(on) => {
+                self.config.atomic_on_start = on;
+                config::save(&self.config);
+            }
+            Message::RestoreNtp(on) => {
+                self.config.restore_ntp_on_exit = on;
+                config::save(&self.config);
+            }
+            Message::HoldToggle(on) => {
+                self.config.hold_enabled = on;
+                self.last_hold_ms = now_ms();
+                config::save(&self.config);
+                self.refresh_meter();
+            }
+            Message::HoldPicked(choice) => {
+                self.config.hold_ms = choice.ms();
+                self.last_hold_ms = now_ms();
+                config::save(&self.config);
+                self.refresh_meter();
+            }
+            Message::AtomicNow => self.launch_atomic(),
+            Message::Shutdown => {
+                if self.config.restore_ntp_on_exit {
+                    if let Err(err) = clock::set_ntp_with_auth(true) {
+                        eprintln!("BandTime could not turn automatic time back on: {err}");
+                    }
+                }
+                return iced::exit();
+            }
+        }
+        Task::none()
+    }
+
+    fn ask(&mut self, delta: f64, reason: String) {
+        if self.busy {
+            return;
+        }
+        if !delta.is_finite() || delta.abs() > MAX_STEP_SECS {
+            self.push_log(format!(
+                "Not applied. {:+.0} ms is outside the ±{:.0} s safety limit.",
+                delta * 1000.0,
+                MAX_STEP_SECS
+            ));
+            return;
+        }
+        if delta.abs() < 0.000_5 {
+            self.push_log("Already within half a millisecond. No step taken.".into());
+            return;
+        }
+        self.launch_adjust(Pending { delta, reason });
+    }
+
+    fn launch_adjust(&mut self, pending: Pending) {
+        self.busy = true;
+        let (tx, rx) = mpsc::channel();
+        let delta = pending.delta;
+        let reason = pending.reason;
+        std::thread::spawn(move || {
+            // NTP is always turned off. Debian's time service would undo the step.
+            let result = clock::apply_with_auth(delta, true)
+                .map(|text| Done { text: format!("{text}  {reason}."), delta: Some(delta) });
+            let _ = tx.send(result);
+        });
+        self.adjust_rx = Some(rx);
+        self.notice.clear();
+    }
+
+    fn launch_atomic(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.push_log("Checking atomic time…".into());
+        let zone = self.config.timezone.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let sample = bandtime::atomic::query(&zone)?;
+                let text = clock::apply_atomic_step(sample.offset_secs, &zone, true)?;
+                Ok(Done {
+                    text: format!("{text}  {}", sample.server),
+                    delta: Some(sample.offset_secs),
+                })
+            })();
+            let _ = tx.send(result);
+        });
+        self.adjust_rx = Some(rx);
+        self.notice.clear();
+    }
+
+    fn apply_zone(&mut self, zone: String) {
+        let zone = zone.trim().to_string();
+        if zone.is_empty() {
+            return;
+        }
+        self.zone_text = zone.clone();
+        self.config.timezone = zone.clone();
+        self.zones = zone_list(&zone);
+        config::save(&self.config);
+        if self.busy {
+            self.push_log(format!("Time zone saved as {zone}. It will be applied with the next atomic set."));
+            return;
+        }
+        self.busy = true;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = clock::set_timezone_with_auth(&zone).map(|_| Done {
+                text: format!("Location set to {zone}."),
+                delta: None,
+            });
+            let _ = tx.send(result);
+        });
+        self.adjust_rx = Some(rx);
+    }
+
+    fn refresh_meter(&mut self) {
+        let est = self.estimate();
+        let dt_ms = if est.count == 0 {
+            None
+        } else {
+            Some(est.shown(self.config.trim_outliers) * 1000.0)
+        };
+        let key_dt = dt_ms.map(|v| v.round() as i32).unwrap_or(i32::MIN);
+        let key = (key_dt, self.config.hold_ms as i32, dt_ms.is_some());
+        if self.meter_key == Some(key) {
+            return;
+        }
+        let pixels = meter::draw(dt_ms.map(|v| v as f32), self.config.hold_ms as f32);
+        self.meter = Some(iced::widget::image::Handle::from_rgba(meter::WIDTH, meter::HEIGHT, pixels));
+        self.meter_key = Some(key);
+    }
+
+    fn shift_rows(&mut self, delta: f64) {
+        for row in &mut self.rows {
+            row.decode.dt += delta;
+        }
+    }
+
+    fn maybe_auto(&mut self) {
+        if self.busy {
+            return;
+        }
+        let now = now_ms();
+        if self.config.hold_enabled && now.saturating_sub(self.last_hold_ms) >= 20_000 {
+            let est = self.estimate();
+            if est.count >= 4 {
+                let shown = est.shown(self.config.trim_outliers);
+                let limit = self.config.hold_secs();
+                if shown.abs() >= limit {
+                    let delta = stats::correction_secs(shown, self.config.smoothing);
+                    self.last_hold_ms = now;
+                    self.last_auto_ms = now;
+                    self.ask(delta, format!("kept inside {}", self.config.hold_label()));
+                    return;
+                }
+            }
+        }
+        if !self.config.auto_correct {
+            return;
+        }
+        let mode = AutoMode::parse(&self.config.auto_mode);
+        if now.saturating_sub(self.last_auto_ms) < mode.wait_ms() {
+            return;
+        }
+        let est = self.estimate();
+        if est.count < 4 {
+            return;
+        }
+        let shown = est.shown(self.config.trim_outliers);
+        if mode == AutoMode::Drift && shown.abs() < self.config.hold_secs() {
+            return;
+        }
+        let delta = stats::correction_secs(shown, self.config.smoothing);
+        self.last_auto_ms = now;
+        self.ask(delta, format!("automatic · {}", mode.label()));
+    }
+
+    fn push_log(&mut self, line: String) {
+        let stamp = protocol::fmt_clock(now_ms() as u32 % 86_400_000);
+        self.log.push_front(format!("{stamp}  {line}"));
+        while self.log.len() > 8 {
+            self.log.pop_back();
+        }
+        self.notice = line;
+    }
+
+    fn start_listener(&mut self) {
+        self.listener = None;
+        let bind_ip: Ipv4Addr = self
+            .config
+            .bind
+            .parse()
+            .unwrap_or(Ipv4Addr::UNSPECIFIED);
+        let addr = SocketAddr::new(bind_ip.into(), self.config.port);
+        let multi = self
+            .config
+            .multicast
+            .parse::<Ipv4Addr>()
+            .ok()
+            .filter(|ip| ip.is_multicast());
+        if !self.config.multicast.is_empty() && multi.is_none() {
+            self.link = "Multicast group is not a multicast IPv4 address.".into();
+            self.link_ok = false;
+            return;
+        }
+        self.link = format!("Opening port {}…", self.config.port);
+        self.link_ok = false;
+        self.relay.reset_counts();
+        self.apply_relay();
+        self.listener = Some(listener::spawn(addr, multi, self.relay.clone(), self.tx.clone()));
+    }
+
+    fn commit_shares(&mut self) {
+        self.config.shares = self.valid_shares();
+        config::save(&self.config);
+        self.apply_relay();
+    }
+
+    fn apply_relay(&self) {
+        let targets = self
+            .config
+            .shares
+            .iter()
+            .filter_map(|s| {
+                let ip: Ipv4Addr = s.host.parse().ok()?;
+                Some(SocketAddr::new(ip.into(), s.port))
+            })
+            .collect();
+        self.relay.set(self.config.share, targets);
+    }
+
+    fn valid_shares(&self) -> Vec<config::ShareTarget> {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        let listen = self.listen_addr();
+        for draft in &self.drafts {
+            let Ok(port) = draft.port_text.parse::<u16>() else { continue };
+            if port == 0 {
+                continue;
+            }
+            let host = draft.host.trim().to_string();
+            let Ok(ip) = host.parse::<Ipv4Addr>() else { continue };
+            let addr = SocketAddr::new(ip.into(), port);
+            if listener::same_machine_port(addr, listen) {
+                continue;
+            }
+            let key = (host.clone(), port);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            let name = draft.name.trim();
+            out.push(config::ShareTarget {
+                name: if name.is_empty() { "Program".into() } else { name.to_string() },
+                host,
+                port,
+            });
+        }
+        out
+    }
+
+    fn listen_addr(&self) -> SocketAddr {
+        let ip = self.config.bind.parse::<Ipv4Addr>().unwrap_or(Ipv4Addr::UNSPECIFIED);
+        SocketAddr::new(ip.into(), self.config.port)
+    }
+
+    fn next_free_port(&self) -> u16 {
+        let used: Vec<u16> = std::iter::once(self.config.port)
+            .chain(self.drafts.iter().filter_map(|d| d.port_text.parse().ok()))
+            .collect();
+        (2238..=2400).find(|p| !used.contains(p)).unwrap_or(2238)
+    }
+
+    fn fresh_program(&self, first: bool) -> ShareDraft {
+        ShareDraft {
+            name: if first { "QSO Director".into() } else { format!("Program {}", self.drafts.len() + 1) },
+            host: "127.0.0.1".into(),
+            port_text: self.next_free_port().to_string(),
+        }
+    }
+
+    fn row_problem(&self, draft: &ShareDraft) -> Option<String> {
+        if !self.config.share {
+            return None;
+        }
+        let port: u16 = match draft.port_text.parse() {
+            Ok(p) if p > 0 => p,
+            _ => return Some("Enter a port number.".into()),
+        };
+        let Ok(ip) = draft.host.trim().parse::<Ipv4Addr>() else {
+            return Some("Enter an address like 127.0.0.1.".into());
+        };
+        let addr = SocketAddr::new(ip.into(), port);
+        if listener::same_machine_port(addr, self.listen_addr()) {
+            return Some(format!(
+                "Port {port} is where WS sends. Use another port, such as {}.",
+                self.next_free_port()
+            ));
+        }
+        let dup = self
+            .drafts
+            .iter()
+            .filter(|d| d.host.trim() == draft.host.trim() && d.port_text == draft.port_text)
+            .count()
+            > 1;
+        if dup {
+            return Some("Another row already uses this address and port.".into());
+        }
+        None
+    }
+
+    fn drain(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                NetEvent::Listening(addr) => {
+                    self.link = format!("Listening for WS on port {}", addr.port());
+                    self.link_ok = true;
+                }
+                NetEvent::BindError(err) => {
+                    self.link = err;
+                    self.link_ok = false;
+                    self.listener = None;
+                }
+                NetEvent::Heartbeat { id, version } => {
+                    self.client = if version.is_empty() {
+                        id
+                    } else {
+                        format!("{id} {version}")
+                    };
+                }
+                NetEvent::Status { dial_hz, mode, de_call } => {
+                    let who = if de_call.is_empty() { String::new() } else { format!("  {de_call}") };
+                    self.radio = format!("{mode}  {} MHz{who}", protocol::fmt_mhz(dial_hz));
+                }
+                NetEvent::Decode(decode) => self.push_decode(decode),
+                NetEvent::Clear => {
+                    self.rows.clear();
+                    self.selected = None;
+                }
+            }
+        }
+    }
+
+    fn push_decode(&mut self, decode: Decode) {
+        if !decode.new || !decode.dt.is_finite() {
+            return;
+        }
+        if self.config.exclude_off_air && decode.off_air {
+            return;
+        }
+        let station = stats::sender_of(&decode.message);
+        let cq = stats::is_cq(&decode.message);
+        let id = self.next_id;
+        self.next_id += 1;
+        self.decode_count += 1;
+        self.rows.push_front(Row {
+            id,
+            station,
+            cq,
+            at_ms: now_ms(),
+            decode,
+        });
+        while self.rows.len() > 400 {
+            self.rows.pop_back();
+        }
+    }
+
+    fn passes(&self, row: &Row) -> bool {
+        if self.config.cq_only && !row.cq {
+            return false;
+        }
+        if self.config.exclude_low_confidence && row.decode.low_confidence {
+            return false;
+        }
+        true
+    }
+
+    fn selected_row(&self) -> Option<&Row> {
+        let id = self.selected?;
+        self.rows.iter().find(|r| r.id == id)
+    }
+
+    fn estimate(&self) -> Estimate {
+        let samples: Vec<Sample> = self
+            .rows
+            .iter()
+            .filter(|r| self.passes(r))
+            .map(|r| Sample {
+                dt: r.decode.dt,
+                station: r.station.clone(),
+                at_ms: r.at_ms,
+            })
+            .collect();
+        stats::estimate(
+            &samples,
+            &StatsOpts {
+                now_ms: now_ms(),
+                max_age_ms: self.config.max_age_secs.saturating_mul(1000),
+                per_station: self.config.per_station,
+                trim: self.config.trim_outliers,
+                sigma: self.config.sigma,
+            },
+        )
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        responsive(|size| self.page(size.width)).into()
+    }
+
+    fn page(&self, width: f32) -> Element<'_, Message> {
+        let est = self.estimate();
+        let narrow = width < 980.0;
+        let body: Element<'_, Message> = if self.show_settings {
+            self.settings_page()
+        } else if narrow {
+            column![self.side(&est, true), self.table(true)]
+                .spacing(12)
+                .width(Length::Fill)
+                .into()
+        } else {
+            row![
+                container(self.side(&est, false)).width(380).height(Length::Fill),
+                self.table(false),
+            ]
+            .spacing(16)
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into()
+        };
+        let page = column![self.header(narrow), self.share_panel(), body]
+            .spacing(12)
+            .width(Length::Fill);
+        let frame = container(page.padding(16))
+            .width(Length::Fill)
+            .height(if narrow { Length::Shrink } else { Length::Fill })
+            .style(|_| container::Style {
+                background: Some(Background::Color(BG)),
+                text_color: Some(FG),
+                ..container::Style::default()
+            });
+        if narrow {
+            scrollable(frame).height(Length::Fill).width(Length::Fill).into()
+        } else {
+            frame.into()
+        }
+    }
+
+    fn header(&self, narrow: bool) -> Element<'_, Message> {
+        let dot = if self.link_ok { ACCENT } else { AMBER };
+        let status = column![
+            row![
+                image(image::Handle::from_bytes(
+                    include_bytes!("../assets/bandtime-48.png").as_slice(),
+                ))
+                    .width(36)
+                    .height(36),
+                text("BandTime").size(22).font(sans_bold()).color(FG),
+                text(env!("CARGO_PKG_VERSION")).size(12).color(MUTED),
+                text("G3BAM").size(12).color(MUTED),
+                text("FT8 clock from the band").size(14).color(MUTED),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            row![
+                container("").width(8).height(8).style(move |_| container::Style {
+                    background: Some(Background::Color(dot)),
+                    border: Border { radius: 4.0.into(), ..Border::default() },
+                    ..container::Style::default()
+                }),
+                text(self.link.clone()).size(13).color(if self.link_ok { FG } else { AMBER }),
+                text(self.client.clone()).size(13).color(MUTED),
+                text(self.radio.clone()).size(13).font(MONO).color(MUTED),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(4);
+
+        let controls = row![
+            labeled_input("Listen address", &self.bind_text, Message::BindChanged, Length::Fixed(130.0)),
+            labeled_input("Port", &self.port_text, Message::PortChanged, Length::Fixed(72.0)),
+            accent_button("Listen", Message::Listen),
+            ghost_button(if self.show_settings { "Back" } else { "Settings" }, Message::ToggleSettings),
+        ]
+        .spacing(8)
+        .align_y(Alignment::End);
+
+        if narrow {
+            column![status, controls].spacing(8).width(Length::Fill).into()
+        } else {
+            row![status, iced::widget::space().width(Length::Fill), controls]
+                .align_y(Alignment::Center)
+                .width(Length::Fill)
+                .into()
+        }
+    }
+
+    fn share_panel(&self) -> Element<'_, Message> {
+        let snap = self.relay.snapshot();
+        let status = if !self.config.share {
+            "Off. Only BandTime hears WS. Turn this on to repeat messages to other programs.".to_string()
+        } else if self.config.shares.is_empty() {
+            "On, but no program has a usable port yet.".to_string()
+        } else {
+            let ws = match snap.ws {
+                Some(addr) => format!("Sending answers back to WS at {addr}"),
+                None => "Waiting for the first message from WS".to_string(),
+            };
+            let err = if snap.last_error.is_empty() {
+                String::new()
+            } else {
+                format!("  {}", snap.last_error)
+            };
+            format!(
+                "{ws}.  {} copies sent, {} answers returned.{err}",
+                snap.copies, snap.replies
+            )
+        };
+        let status_color = if snap.last_error.is_empty() { MUTED } else { AMBER };
+
+        let mut list = column![].spacing(6);
+        for (i, draft) in self.drafts.iter().enumerate() {
+            let warn = self.row_problem(draft);
+            let mut line = column![row![
+                labeled_input_at("Program", &draft.name, move |v| Message::ShareName(i, v), Length::Fill),
+                labeled_input_at("Address", &draft.host, move |v| Message::ShareHost(i, v), Length::Fixed(120.0)),
+                labeled_input_at("Its port", &draft.port_text, move |v| Message::SharePort(i, v), Length::Fixed(72.0)),
+                ghost_button("Remove", Message::ShareRemove(i)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::End)];
+            if let Some(warn) = warn {
+                line = line.push(text(warn).size(12).color(AMBER));
+            }
+            list = list.push(line.spacing(2));
+        }
+        let programs: Element<'_, Message> = if self.drafts.is_empty() {
+            text("No other programs yet.").size(13).color(MUTED).into()
+        } else if self.drafts.len() > 3 {
+            scrollable(list).height(Length::Fixed(168.0)).into()
+        } else {
+            list.into()
+        };
+
+        container(
+            column![
+                row![
+                    check_row(
+                        self.config.share,
+                        "Share WS messages with other programs",
+                        Message::ShareToggle,
+                    ),
+                    iced::widget::space().width(Length::Fill),
+                    ghost_button("Add a program", Message::ShareAdd),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+                text("Listen address is where BandTime waits. Use 127.0.0.1 when WS is on this computer, or 0.0.0.0 for every address on this computer. The port must match WS → Settings → Reporting. WS can only send to one place, so other programs each get their own port in the list.")
+                    .size(13)
+                    .color(MUTED),
+                text("BandTime repeats every message to those programs, and sends their answers back to WS. Logging, calling a station, and halt-transmit keep working. BandTime still answers WS itself, including while you step the clock.")
+                    .size(13)
+                    .color(MUTED),
+                programs,
+                row![
+                    labeled_input("Multicast group", &self.multi_text, Message::MultiChanged, Length::Fixed(150.0)),
+                    text("Leave this blank. A group such as 239.255.0.1 is not received by QSO Director or most loggers. Press Listen after changing the address, the port, or this field.")
+                        .size(12)
+                        .color(MUTED)
+                        .width(Length::Fill),
+                ]
+                .spacing(8)
+                .align_y(Alignment::End),
+                text(status).size(12).font(MONO).color(status_color),
+            ]
+            .spacing(8),
+        )
+        .padding(14)
+        .width(Length::Fill)
+        .style(|_| card_style())
+        .into()
+    }
+
+    fn side(&self, est: &Estimate, compact: bool) -> Element<'_, Message> {
+        let shown = if est.count == 0 { None } else { Some(est.shown(self.config.trim_outliers)) };
+        let big = match shown {
+            Some(v) => format!("{v:+.3}"),
+            None => "—.———".into(),
+        };
+        let ms = match shown {
+            Some(v) => format!("{:+.0} ms", v * 1000.0),
+            None => "waiting for decodes".into(),
+        };
+        let verdict = match shown {
+            Some(v) if v.abs() < 0.05 => "On time with the band".to_string(),
+            Some(v) if v > 0.0 => "Clock is ahead — stations look late".to_string(),
+            Some(_) => "Clock is behind — stations look early".to_string(),
+            None => "WSJT-X has not sent a decode yet".to_string(),
+        };
+        let tone = match shown {
+            Some(v) if v.abs() < 0.05 => ACCENT,
+            Some(_) => AMBER,
+            None => MUTED,
+        };
+        let detail = if est.count == 0 {
+            "Average uses each station a few times, then drops wild DT values.".into()
+        } else {
+            format!(
+                "{} samples   median {:+.3}   σ {:.3}{}",
+                est.count,
+                est.median,
+                est.stdev,
+                if est.dropped > 0 {
+                    format!("   {} outlier{} set aside", est.dropped, if est.dropped == 1 { "" } else { "s" })
+                } else {
+                    String::new()
+                }
+            )
+        };
+
+        let ntp = match self.ntp {
+            Some(true) => text("Automatic time is on. A step turns it off, otherwise the computer would put the old time back.").size(13).color(AMBER),
+            Some(false) if self.config.restore_ntp_on_exit => {
+                text("Automatic time is off while BandTime is open. Closing the window turns it back on.").size(13).color(MUTED)
+            }
+            Some(false) => text("Automatic time is off, so a correction stays until you turn it on again.").size(13).color(MUTED),
+            None => text("Could not ask the computer about automatic time.").size(13).color(MUTED),
+        };
+        let meter: Element<'_, Message> = if let Some(handle) = &self.meter {
+            image(handle.clone())
+                .width(Length::Fill)
+                .height(200)
+                .content_fit(iced::ContentFit::Contain)
+                .into()
+        } else {
+            iced::widget::Space::new().height(168).into()
+        };
+
+        let logs = column(self.log.iter().map(|line| {
+            text(line.clone()).size(12).font(MONO).color(MUTED).into()
+        }));
+
+        let content = column![
+                text("AVERAGE DT").size(12).font(sans_bold()).color(ACCENT),
+                text(big).size(40).font(MONO).color(tone),
+                text(ms).size(16).font(MONO).color(tone),
+                meter,
+                text(verdict).size(14).color(FG),
+                text(detail).size(12).color(MUTED),
+                iced::widget::Space::new().height(8),
+                text(format!("Strength {:.0}%", self.config.smoothing * 100.0)).size(13).color(MUTED),
+                slider(0.2f32..=1.0, self.config.smoothing as f32, Message::Smoothing).step(0.05_f32),
+                text("100% steps the clock by the full average. Less than that eases it.").size(12).color(MUTED),
+                accent_button_fill(
+                    if self.busy { "Setting the clock…" } else { "Apply average" },
+                    Message::ApplyAverage,
+                ),
+                ghost_button_fill(
+                    if self.busy { "Working…" } else { "Set clock from atomic time" },
+                    Message::AtomicNow,
+                ),
+                check_row(self.config.auto_correct, "Automatic correction", Message::AutoToggle),
+                pick_list(
+                    AutoMode::ALL,
+                    Some(AutoMode::parse(&self.config.auto_mode)),
+                    Message::AutoMode,
+                )
+                .width(Length::Fill)
+                .text_size(13)
+                .text_line_height(1.0)
+                .font(SANS)
+                .padding([6, 10]),
+                text(format!(
+                    "The green band is {}. Automatic correction uses the average and the strength above.",
+                    self.config.hold_label()
+                ))
+                .size(12)
+                .color(MUTED),
+                row![
+                    nudge_button("−100", Message::Nudge(-100)),
+                    nudge_button("−20", Message::Nudge(-20)),
+                    nudge_button("+20", Message::Nudge(20)),
+                    nudge_button("+100", Message::Nudge(100)),
+                ]
+                .spacing(6)
+                .width(Length::Fill),
+                text("Manual nudge, milliseconds").size(12).color(MUTED),
+                ntp,
+                check_row(self.config.trim_outliers, "Trim outliers", Message::Trim),
+                check_row(
+                    self.config.exclude_low_confidence,
+                    "Ignore low confidence",
+                    Message::ExcludeLow,
+                ),
+                text(format!("Window {} min", self.config.max_age_secs / 60)).size(13).color(MUTED),
+                slider(1.0f32..=30.0, (self.config.max_age_secs / 60) as f32, Message::Age).step(1.0_f32),
+                text(format!("Max {} decodes per station", self.config.per_station)).size(13).color(MUTED),
+                slider(1.0f32..=12.0, self.config.per_station as f32, Message::PerStation).step(1.0_f32),
+                iced::widget::Space::new().height(6),
+                text("Steps").size(12).font(sans_bold()).color(MUTED),
+                logs,
+            ]
+            .spacing(8)
+            .padding(16)
+            .width(Length::Fill);
+        let inner: Element<'_, Message> = if compact {
+            content.into()
+        } else {
+            // spacing embeds the scrollbar beside the text so it no longer covers the right edge
+            scrollable(content)
+                .spacing(0)
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .into()
+        };
+        container(inner)
+            .width(Length::Fill)
+            .height(if compact { Length::Shrink } else { Length::Fill })
+            .style(|_| card_style())
+            .into()
+    }
+
+    fn settings_page(&self) -> Element<'_, Message> {
+        let selected = self.zones.iter().find(|z| *z == &self.config.timezone);
+        let page = column![
+            text("SETTINGS").size(12).font(sans_bold()).color(ACCENT),
+            text("Location").size(16).font(sans_bold()).color(FG),
+            text("Atomic time is the same everywhere. The time zone only decides what the local clock shows.")
+                .size(13)
+                .color(MUTED),
+            pick_list(self.zones.as_slice(), selected, Message::Zone)
+                .width(Length::Fill)
+                .text_size(13)
+                .text_line_height(1.0)
+                .font(SANS)
+                .padding([6, 10]),
+            row![
+                labeled_input_at("Other time zone", &self.zone_text, Message::ZoneTyped, Length::Fill),
+                ghost_button("Use", Message::ZoneApply),
+            ]
+            .spacing(8)
+            .align_y(Alignment::End),
+            text("Atomic clock").size(16).font(sans_bold()).color(FG),
+            check_row(
+                self.config.atomic_on_start,
+                "Set the clock from atomic time when BandTime opens",
+                Message::AtomicOnStart,
+            ),
+            check_row(
+                self.config.restore_ntp_on_exit,
+                "Turn automatic time back on when BandTime closes",
+                Message::RestoreNtp,
+            ),
+            text("Both are on so a drifted computer clock does not stop FT8 from decoding. Closing the window gives timekeeping back to the computer.")
+                .size(12)
+                .color(MUTED),
+            ghost_button_fill(
+                if self.busy { "Working…" } else { "Set clock from atomic time now" },
+                Message::AtomicNow,
+            ),
+            text("Band limit").size(16).font(sans_bold()).color(FG),
+            check_row(
+                self.config.hold_enabled,
+                "Keep the average inside the green band",
+                Message::HoldToggle,
+            ),
+            pick_list(
+                HoldChoice::ALL,
+                Some(HoldChoice::from_ms(self.config.hold_ms)),
+                Message::HoldPicked,
+            )
+            .width(Length::Fill)
+            .text_size(13)
+            .text_line_height(1.0)
+            .font(SANS)
+            .padding([6, 10]),
+            text("100 ms is the usual target and is the default. 50 ms is tighter. Green on the meter is this band. The scale still runs from −200 ms to +200 ms.")
+                .size(12)
+                .color(MUTED),
+            ghost_button("Back to the band", Message::ToggleSettings),
+        ]
+        .spacing(8)
+        .padding(16)
+        .width(Length::Fill);
+
+        container(scrollable(page).height(Length::Fill).width(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| card_style())
+            .into()
+    }
+
+    fn table(&self, compact: bool) -> Element<'_, Message> {
+        let header = row![
+            cell("UTC", 72.0, MUTED, true),
+            cell("dB", 44.0, MUTED, true),
+            cell("DT", 58.0, ACCENT, true),
+            cell("Freq", 58.0, MUTED, true),
+            cell_fill("Message", MUTED, true),
+        ]
+        .spacing(8)
+        .padding([4, 8])
+        .width(Length::Fill);
+
+        let mut list = column![].spacing(2);
+        let mut visible = 0usize;
+        for row in &self.rows {
+            if !self.passes(row) {
+                continue;
+            }
+            visible += 1;
+            let selected = self.selected == Some(row.id);
+            let dt_color = if row.decode.dt.abs() < 0.05 { ACCENT } else { AMBER };
+            let fg = if row.decode.low_confidence { MUTED } else { FG };
+            let line = row![
+                cell(&protocol::fmt_clock(row.decode.time_ms), 72.0, fg, false),
+                cell(&format!("{:+}", row.decode.snr), 44.0, fg, false),
+                cell(&format!("{:+.2}", row.decode.dt), 58.0, dt_color, false),
+                cell(&row.decode.delta_freq.to_string(), 58.0, fg, false),
+                cell_fill(&row.decode.message, fg, false),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
+
+            list = list.push(
+                button(line)
+                    .width(Length::Fill)
+                    .padding([6, 8])
+                    .on_press(Message::Select(row.id))
+                    .style(move |_theme, status| row_button(selected, status)),
+            );
+        }
+
+        let body: Element<'_, Message> = if visible == 0 {
+            column![
+                text("No decodes in the window").size(16).font(sans_bold()).color(FG),
+                text("In WS open Settings → Reporting. Set UDP Server to 127.0.0.1 and the port to the number above. Leave “Accept UDP requests” checked, then press Listen. If a logger also needs the messages, turn on sharing and give that logger its own port.")
+                    .size(14)
+                    .color(MUTED),
+                text("A positive DT means that station arrived late, so this computer’s clock is ahead of them. Sync sets the clock back by that DT.")
+                    .size(14)
+                    .color(MUTED),
+            ]
+            .spacing(8)
+            .padding(12)
+            .into()
+        } else {
+            scrollable(list.width(Length::Fill))
+                .spacing(0)
+                .height(if compact { Length::Fixed(420.0) } else { Length::Fill })
+                .width(Length::Fill)
+                .into()
+        };
+
+        let sync_label = if let Some(row) = self.selected_row() {
+            format!("Sync clock to {} ({:+.0} ms)", row.station, -row.decode.dt * 1000.0)
+        } else {
+            "Select a decode to sync".into()
+        };
+        let sync: Element<'_, Message> = if self.selected.is_some() && !self.busy {
+            accent_button(&sync_label, Message::SyncSelected)
+        } else {
+            button(text(sync_label).size(14).color(MUTED))
+                .padding([10, 14])
+                .style(|_t, _s| button::Style {
+                    background: Some(Background::Color(SURFACE_2)),
+                    text_color: MUTED,
+                    border: border(6.0, LINE),
+                    ..button::Style::default()
+                })
+                .into()
+        };
+
+        container(
+            column![
+                row![
+                    text("BAND ACTIVITY").size(12).font(sans_bold()).color(ACCENT),
+                    iced::widget::space().width(Length::Fill),
+                    check_row(self.config.cq_only, "CQ only", Message::CqOnly),
+                    ghost_button("Clear", Message::ClearDecodes),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+                text("DT is the column WSJT-X prints between dB and frequency. Click a row, then sync the clock to that station.")
+                    .size(13)
+                    .color(MUTED),
+                header,
+                body,
+                row![sync, text(format!("{} decodes", self.decode_count)).size(12).color(MUTED)]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+            ]
+            .spacing(8),
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_| card_style())
+        .into()
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn card_style() -> container::Style {
+    container::Style {
+        background: Some(Background::Color(SURFACE)),
+        text_color: Some(FG),
+        border: border(10.0, LINE),
+        ..container::Style::default()
+    }
+}
+
+fn border(radius: f32, color: Color) -> Border {
+    Border { color, width: 1.0, radius: radius.into() }
+}
+
+fn cell(value: &str, width: f32, color: Color, header: bool) -> Element<'static, Message> {
+    text(value.to_string())
+        .font(if header { sans_bold() } else { MONO })
+        .size(if header { 12.0 } else { 14.0 })
+        .color(color)
+        .width(width)
+        .into()
+}
+
+fn cell_fill(value: &str, color: Color, header: bool) -> Element<'static, Message> {
+    text(value.to_string())
+        .font(if header { sans_bold() } else { MONO })
+        .size(if header { 12.0 } else { 14.0 })
+        .color(color)
+        .width(Length::Fill)
+        .into()
+}
+
+fn labeled_input<'a>(
+    label: &'static str,
+    value: &'a str,
+    on_input: impl Fn(String) -> Message + 'static,
+    width: impl Into<Length>,
+) -> Element<'a, Message> {
+    labeled_input_at(label, value, on_input, width)
+}
+
+fn labeled_input_at<'a>(
+    label: &'static str,
+    value: &'a str,
+    on_input: impl Fn(String) -> Message + 'static,
+    width: impl Into<Length>,
+) -> Element<'a, Message> {
+    column![
+        text(label).size(11).color(MUTED).font(SANS),
+        text_input("", value)
+            .on_input(on_input)
+            .width(width)
+            .size(13)
+            .padding([6, 8])
+            .font(MONO),
+    ]
+    .spacing(2)
+    .into()
+}
+
+fn centered_label(label: &str, color: Color, bold: bool) -> iced::widget::Text<'static> {
+    let mut widget = text(label.to_string())
+        .size(13)
+        .line_height(1.0)
+        .color(color)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center);
+    if bold {
+        widget = widget.font(sans_bold());
+    } else {
+        widget = widget.font(SANS);
+    }
+    widget
+}
+
+fn accent_style(status: button::Status) -> button::Style {
+    let bg = match status {
+        button::Status::Hovered => Color::from_rgb8(0xe7, 0xff, 0x86),
+        button::Status::Pressed => Color::from_rgb8(0xb5, 0xd2, 0x3c),
+        _ => ACCENT,
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: ACCENT_INK,
+        border: border(6.0, Color::TRANSPARENT),
+        ..button::Style::default()
+    }
+}
+
+fn accent_button(label: &str, msg: Message) -> Element<'static, Message> {
+    button(centered_label(label, ACCENT_INK, true))
+        .on_press(msg)
+        .padding([6, 14])
+        .style(|_theme, status| accent_style(status))
+        .into()
+}
+
+fn accent_button_fill(label: &str, msg: Message) -> Element<'static, Message> {
+    button(centered_label(label, ACCENT_INK, true).width(Length::Fill))
+        .on_press(msg)
+        .padding([6, 12])
+        .width(Length::Fill)
+        .style(|_theme, status| accent_style(status))
+        .into()
+}
+
+fn check_row(on: bool, label: &'static str, to_msg: fn(bool) -> Message) -> Element<'static, Message> {
+    row![
+        checkbox(on).size(16).on_toggle(to_msg),
+        button(text(label).size(14).line_height(1.0).font(SANS).color(FG))
+            .on_press(to_msg(!on))
+            .padding(0)
+            .style(|_theme, _status| button::Style {
+                background: None,
+                text_color: FG,
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: 0.0.into(),
+                },
+                ..button::Style::default()
+            }),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn ghost_button_fill(label: &str, msg: Message) -> Element<'static, Message> {
+    button(centered_label(label, FG, false).width(Length::Fill))
+        .on_press(msg)
+        .padding([6, 12])
+        .width(Length::Fill)
+        .style(|_theme, status| {
+            let bg = match status {
+                button::Status::Hovered => Color::from_rgb8(0x2e, 0x36, 0x24),
+                _ => SURFACE_2,
+            };
+            button::Style {
+                background: Some(Background::Color(bg)),
+                text_color: FG,
+                border: border(6.0, LINE),
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+fn nudge_button(label: &str, msg: Message) -> Element<'static, Message> {
+    button(centered_label(label, FG, false).width(Length::Fill))
+        .on_press(msg)
+        .padding([6, 4])
+        .width(Length::Fill)
+        .style(|_theme, status| {
+            let bg = match status {
+                button::Status::Hovered => Color::from_rgb8(0x2e, 0x36, 0x24),
+                _ => SURFACE_2,
+            };
+            button::Style {
+                background: Some(Background::Color(bg)),
+                text_color: FG,
+                border: border(6.0, LINE),
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+fn ghost_button(label: &str, msg: Message) -> Element<'static, Message> {
+    button(text(label.to_string()).size(13).color(FG))
+        .on_press(msg)
+        .padding([8, 10])
+        .style(|_theme, status| {
+            let bg = match status {
+                button::Status::Hovered => Color::from_rgb8(0x2e, 0x36, 0x24),
+                _ => SURFACE_2,
+            };
+            button::Style {
+                background: Some(Background::Color(bg)),
+                text_color: FG,
+                border: border(6.0, LINE),
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+fn row_button(selected: bool, status: button::Status) -> button::Style {
+    let bg = if selected {
+        SELECT
+    } else if matches!(status, button::Status::Hovered) {
+        SURFACE_2
+    } else {
+        Color::TRANSPARENT
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: FG,
+        border: Border {
+            radius: 4.0.into(),
+            width: if selected { 1.0 } else { 0.0 },
+            color: if selected { ACCENT } else { Color::TRANSPARENT },
+        },
+        ..button::Style::default()
+    }
+}

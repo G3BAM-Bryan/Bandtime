@@ -1,0 +1,9 @@
+// A person logged in at this computer may step the clock from BandTime
+// without a password. The helper still refuses a step larger than 2 seconds.
+// A session that is not local, or not active, keeps the admin password.
+polkit.addRule(function(action, subject) {
+    if (action.id == "net.bandtime.setclock" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});
