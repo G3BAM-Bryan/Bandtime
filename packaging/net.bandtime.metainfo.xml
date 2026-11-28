@@ -1,24 +1,46 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>bandtime.desktop</id>
+  <id>net.bandtime.BandTime</id>
   <name>BandTime</name>
   <summary>Average WSJT-X DT and sync the system clock to the band</summary>
-  <metadata_license>MIT</metadata_license>
+  <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <developer_name>G3BAM</developer_name>
-  <developer id="g3bam">
+  <developer id="net.bandtime">
     <name>G3BAM</name>
   </developer>
   <description>
-    <p>Listens to the WSJT-X UDP reporting port, averages the DT time-error column, and steps the system clock to the band. It can also repeat those messages to other programs.</p>
+    <p>BandTime, by G3BAM, listens to the WSJT-X UDP reporting port, lists FT8 and FT4 decodes, and averages the DT time-error column.</p>
+    <p>It can step the computer clock to one station or to the band average, set the clock from an atomic time server when the window opens, and repeat the WSJT-X messages to other programs such as a logger.</p>
+    <p>The meter shows whether the clock is early or late. Settings choose the band limit, the time zone, and a colour scheme, including the desktop default and a light scheme meant to sit beside WSJT-X.</p>
   </description>
   <launchable type="desktop-id">bandtime.desktop</launchable>
-  <icon type="stock">bandtime</icon>
+  <icon type="cached" width="256" height="256">bandtime</icon>
+  <icon type="cached" width="128" height="128">bandtime</icon>
+  <icon type="cached" width="64" height="64">bandtime</icon>
+  <icon type="cached" width="48" height="48">bandtime</icon>
+  <url type="homepage">https://github.com/G3BAM-Bryan/Bandtime</url>
+  <url type="bugtracker">https://github.com/G3BAM-Bryan/Bandtime/issues</url>
+  <categories>
+    <category>Network</category>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>FT8</keyword>
+    <keyword>FT4</keyword>
+    <keyword>WSJT-X</keyword>
+    <keyword>clock</keyword>
+    <keyword>ham</keyword>
+    <keyword>radio</keyword>
+  </keywords>
   <provides>
     <binary>bandtime</binary>
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.3.3" date="2026-11-28"/>
+    <release version="1.3.4" date="2026-11-28">
+      <description>
+        <p>Author and description for Discover, both band limits, a meter that follows the window width, and colour schemes including the desktop default and a light scheme for use beside WSJT-X.</p>
+      </description>
+    </release>
   </releases>
 </component>

@@ -42,6 +42,9 @@ pub struct Config {
     /// IANA time zone, such as Europe/London. Empty until the first run fills it in.
     #[serde(default)]
     pub timezone: String,
+    /// `system`, `bandtime`, `wsjtx`, `night`, `paper`, or `contrast`.
+    #[serde(default = "default_scheme")]
+    pub scheme: String,
     /// Keep the average DT inside this many milliseconds. 100 or 50.
     #[serde(default = "default_hold")]
     pub hold_ms: u16,
@@ -56,6 +59,10 @@ fn yes() -> bool {
 
 fn default_hold() -> u16 {
     100
+}
+
+fn default_scheme() -> String {
+    "bandtime".into()
 }
 
 impl Default for Config {
@@ -79,6 +86,7 @@ impl Default for Config {
             atomic_on_start: true,
             restore_ntp_on_exit: true,
             timezone: String::new(),
+            scheme: default_scheme(),
             hold_ms: 100,
             hold_enabled: true,
         }

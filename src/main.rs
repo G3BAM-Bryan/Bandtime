@@ -28,16 +28,251 @@ fn sans_bold() -> Font {
     }
 }
 
-const BG: Color = Color::from_rgb8(0x10, 0x13, 0x0e);
-const SURFACE: Color = Color::from_rgb8(0x19, 0x1e, 0x14);
-const SURFACE_2: Color = Color::from_rgb8(0x23, 0x2a, 0x1b);
-const FG: Color = Color::from_rgb8(0xe7, 0xee, 0xdc);
-const MUTED: Color = Color::from_rgb8(0x9a, 0xa5, 0x8c);
-const LINE: Color = Color::from_rgb8(0x31, 0x38, 0x28);
-const ACCENT: Color = Color::from_rgb8(0xd6, 0xf1, 0x5a);
-const ACCENT_INK: Color = Color::from_rgb8(0x1a, 0x22, 0x08);
-const AMBER: Color = Color::from_rgb8(0xf0, 0xc1, 0x4a);
-const SELECT: Color = Color::from_rgb8(0x2c, 0x3a, 0x18);
+use std::cell::Cell;
+
+#[derive(Clone, Copy)]
+struct Paint {
+    bg: Color,
+    surface: Color,
+    surface_2: Color,
+    fg: Color,
+    muted: Color,
+    line: Color,
+    accent: Color,
+    accent_ink: Color,
+    accent_hover: Color,
+    accent_press: Color,
+    amber: Color,
+    select: Color,
+    ghost_hover: Color,
+}
+
+thread_local! {
+    static PAINT: Cell<Paint> = Cell::new(Paint {
+        bg: Color::BLACK,
+        surface: Color::BLACK,
+        surface_2: Color::BLACK,
+        fg: Color::WHITE,
+        muted: Color::WHITE,
+        line: Color::WHITE,
+        accent: Color::WHITE,
+        accent_ink: Color::BLACK,
+        accent_hover: Color::WHITE,
+        accent_press: Color::WHITE,
+        amber: Color::WHITE,
+        select: Color::BLACK,
+        ghost_hover: Color::BLACK,
+    });
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color::from_rgb8(r, g, b)
+}
+
+fn paint() -> Paint {
+    PAINT.with(|cell| cell.get())
+}
+
+fn set_paint(paint: Paint) {
+    PAINT.with(|cell| cell.set(paint));
+}
+
+fn scheme_paint(id: &str) -> Paint {
+    match id {
+        "system" => {
+            if desktop_is_dark() {
+                breeze_dark()
+            } else {
+                breeze_light()
+            }
+        }
+        "wsjtx" => wsjtx(),
+        "night" => night_desk(),
+        "paper" => paper(),
+        "contrast" => high_contrast(),
+        _ => bandtime_paint(),
+    }
+}
+
+fn bandtime_paint() -> Paint {
+    Paint {
+        bg: rgb(0x10, 0x13, 0x0e),
+        surface: rgb(0x19, 0x1e, 0x14),
+        surface_2: rgb(0x23, 0x2a, 0x1b),
+        fg: rgb(0xe7, 0xee, 0xdc),
+        muted: rgb(0x9a, 0xa5, 0x8c),
+        line: rgb(0x31, 0x38, 0x28),
+        accent: rgb(0xd6, 0xf1, 0x5a),
+        accent_ink: rgb(0x1a, 0x22, 0x08),
+        accent_hover: rgb(0xe7, 0xff, 0x86),
+        accent_press: rgb(0xb5, 0xd2, 0x3c),
+        amber: rgb(0xf0, 0xc1, 0x4a),
+        select: rgb(0x2c, 0x3a, 0x18),
+        ghost_hover: rgb(0x2e, 0x36, 0x24),
+    }
+}
+
+fn breeze_light() -> Paint {
+    Paint {
+        bg: rgb(0xef, 0xf0, 0xf1),
+        surface: rgb(0xfc, 0xfc, 0xfc),
+        surface_2: rgb(0xe6, 0xe8, 0xea),
+        fg: rgb(0x23, 0x26, 0x27),
+        muted: rgb(0x5c, 0x63, 0x66),
+        line: rgb(0xc4, 0xc9, 0xcd),
+        accent: rgb(0x3d, 0xae, 0xe9),
+        accent_ink: rgb(0xff, 0xff, 0xff),
+        accent_hover: rgb(0x5d, 0xc0, 0xf0),
+        accent_press: rgb(0x1d, 0x99, 0xd6),
+        amber: rgb(0xc0, 0x6a, 0x00),
+        select: rgb(0xd4, 0xec, 0xf8),
+        ghost_hover: rgb(0xdd, 0xe1, 0xe4),
+    }
+}
+
+fn breeze_dark() -> Paint {
+    Paint {
+        bg: rgb(0x1b, 0x1e, 0x20),
+        surface: rgb(0x23, 0x27, 0x2b),
+        surface_2: rgb(0x31, 0x36, 0x3b),
+        fg: rgb(0xef, 0xf0, 0xf1),
+        muted: rgb(0x9c, 0xa3, 0xa7),
+        line: rgb(0x3d, 0x45, 0x4b),
+        accent: rgb(0x3d, 0xae, 0xe9),
+        accent_ink: rgb(0x0b, 0x1c, 0x24),
+        accent_hover: rgb(0x5d, 0xc0, 0xf0),
+        accent_press: rgb(0x1d, 0x99, 0xd6),
+        amber: rgb(0xf0, 0xb4, 0x29),
+        select: rgb(0x1c, 0x3c, 0x4c),
+        ghost_hover: rgb(0x3b, 0x42, 0x48),
+    }
+}
+
+fn wsjtx() -> Paint {
+    Paint {
+        bg: rgb(0xe6, 0xe6, 0xe6),
+        surface: rgb(0xf7, 0xf7, 0xf7),
+        surface_2: rgb(0xeb, 0xeb, 0xeb),
+        fg: rgb(0x1a, 0x1a, 0x1a),
+        muted: rgb(0x55, 0x55, 0x55),
+        line: rgb(0xc4, 0xc4, 0xc4),
+        accent: rgb(0x2f, 0x6f, 0xad),
+        accent_ink: rgb(0xff, 0xff, 0xff),
+        accent_hover: rgb(0x3d, 0x82, 0xc4),
+        accent_press: rgb(0x24, 0x5a, 0x8c),
+        amber: rgb(0xa1, 0x5c, 0x00),
+        select: rgb(0xd6, 0xe6, 0xf5),
+        ghost_hover: rgb(0xde, 0xde, 0xde),
+    }
+}
+
+fn night_desk() -> Paint {
+    Paint {
+        bg: rgb(0x12, 0x14, 0x1a),
+        surface: rgb(0x1c, 0x20, 0x30),
+        surface_2: rgb(0x26, 0x2b, 0x3d),
+        fg: rgb(0xe6, 0xe8, 0xef),
+        muted: rgb(0x93, 0x9a, 0xab),
+        line: rgb(0x34, 0x3a, 0x4e),
+        accent: rgb(0x7a, 0xa2, 0xf7),
+        accent_ink: rgb(0x10, 0x13, 0x1c),
+        accent_hover: rgb(0x9b, 0xb6, 0xff),
+        accent_press: rgb(0x5b, 0x84, 0xe0),
+        amber: rgb(0xe0, 0xaf, 0x68),
+        select: rgb(0x28, 0x30, 0x44),
+        ghost_hover: rgb(0x30, 0x36, 0x4a),
+    }
+}
+
+fn paper() -> Paint {
+    Paint {
+        bg: rgb(0xf4, 0xf0, 0xe6),
+        surface: rgb(0xff, 0xfd, 0xf8),
+        surface_2: rgb(0xef, 0xe8, 0xd8),
+        fg: rgb(0x2a, 0x26, 0x1c),
+        muted: rgb(0x6e, 0x67, 0x58),
+        line: rgb(0xdd, 0xd4, 0xc0),
+        accent: rgb(0x2f, 0x7d, 0x4a),
+        accent_ink: rgb(0xf4, 0xff, 0xf6),
+        accent_hover: rgb(0x3d, 0x96, 0x60),
+        accent_press: rgb(0x24, 0x63, 0x3b),
+        amber: rgb(0xa1, 0x5c, 0x07),
+        select: rgb(0xe5, 0xf2, 0xe8),
+        ghost_hover: rgb(0xe6, 0xdf, 0xcf),
+    }
+}
+
+fn high_contrast() -> Paint {
+    Paint {
+        bg: rgb(0x00, 0x00, 0x00),
+        surface: rgb(0x0a, 0x0a, 0x0a),
+        surface_2: rgb(0x16, 0x16, 0x16),
+        fg: rgb(0xff, 0xff, 0xff),
+        muted: rgb(0xc8, 0xc8, 0xc8),
+        line: rgb(0xff, 0xff, 0xff),
+        accent: rgb(0xff, 0xe1, 0x4a),
+        accent_ink: rgb(0x00, 0x00, 0x00),
+        accent_hover: rgb(0xff, 0xf1, 0xa0),
+        accent_press: rgb(0xe0, 0xc0, 0x20),
+        amber: rgb(0xff, 0x9f, 0x1c),
+        select: rgb(0x2a, 0x2a, 0x00),
+        ghost_hover: rgb(0x22, 0x22, 0x22),
+    }
+}
+
+fn desktop_is_dark() -> bool {
+    use std::sync::Mutex;
+    static CACHE: Mutex<(u64, bool)> = Mutex::new((u64::MAX, false));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.0 == now {
+        return cache.1;
+    }
+    let dark = detect_desktop_dark();
+    *cache = (now, dark);
+    dark
+}
+
+fn detect_desktop_dark() -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    if let Some(home) = &home {
+        if let Ok(text) = std::fs::read_to_string(home.join(".config/kdeglobals")) {
+            for line in text.lines() {
+                let line = line.trim();
+                if let Some(value) = line.strip_prefix("ColorScheme=") {
+                    let value = value.to_ascii_lowercase();
+                    if value.contains("dark") {
+                        return true;
+                    }
+                    if !value.is_empty() {
+                        return false;
+                    }
+                }
+            }
+        }
+        for rel in [".config/gtk-3.0/settings.ini", ".config/gtk-4.0/settings.ini"] {
+            if let Ok(text) = std::fs::read_to_string(home.join(rel)) {
+                let text = text.to_ascii_lowercase();
+                if text.contains("prefer-dark-theme=1") || text.contains("prefer-dark") {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if text.contains("prefer-dark") {
+            return true;
+        }
+        if text.contains("prefer-light") || text.contains("default") {
+            return false;
+        }
+    }
+    false
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AutoMode {
@@ -111,8 +346,6 @@ enum HoldChoice {
 }
 
 impl HoldChoice {
-    const ALL: [HoldChoice; 2] = [HoldChoice::Ms100, HoldChoice::Ms50];
-
     fn from_ms(ms: u16) -> Self {
         if ms == 50 { Self::Ms50 } else { Self::Ms100 }
     }
@@ -197,7 +430,7 @@ fn main() -> iced::Result {
     .ok();
     let mut window = iced::window::Settings::default();
     window.size = iced::Size::new(1120.0, 860.0);
-    window.min_size = Some(iced::Size::new(760.0, 520.0));
+    window.min_size = Some(iced::Size::new(440.0, 480.0));
     window.icon = icon;
     window.platform_specific.application_id = "bandtime".to_string();
 
@@ -307,6 +540,7 @@ enum Message {
     RestoreNtp(bool),
     HoldToggle(bool),
     HoldPicked(HoldChoice),
+    Scheme(&'static str),
     AtomicNow,
     Shutdown,
 }
@@ -377,15 +611,17 @@ impl State {
     }
 
     fn theme(&self) -> Theme {
+        let p = scheme_paint(&self.config.scheme);
+        set_paint(p);
         Theme::custom(
             "BandTime".to_string(),
             iced::theme::Palette {
-                background: BG,
-                text: FG,
-                primary: ACCENT,
-                success: ACCENT,
-                danger: AMBER,
-                warning: AMBER,
+                background: p.bg,
+                text: p.fg,
+                primary: p.accent,
+                success: p.accent,
+                danger: p.amber,
+                warning: p.amber,
             },
         )
     }
@@ -589,6 +825,11 @@ impl State {
                 self.last_hold_ms = now_ms();
                 config::save(&self.config);
                 self.refresh_meter();
+            }
+            Message::Scheme(id) => {
+                self.config.scheme = id.to_string();
+                config::save(&self.config);
+                set_paint(scheme_paint(id));
             }
             Message::AtomicNow => self.launch_atomic(),
             Message::Shutdown => {
@@ -976,22 +1217,31 @@ impl State {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        set_paint(scheme_paint(&self.config.scheme));
         responsive(|size| self.page(size.width)).into()
     }
 
     fn page(&self, width: f32) -> Element<'_, Message> {
         let est = self.estimate();
-        let narrow = width < 980.0;
+        let content_w = (width - 32.0).max(280.0);
+        let columnar = content_w < 780.0;
+        let column_w = if columnar {
+            content_w
+        } else {
+            (content_w * 0.44).clamp(320.0, 520.0)
+        };
         let body: Element<'_, Message> = if self.show_settings {
             self.settings_page()
-        } else if narrow {
-            column![self.side(&est, true), self.table(true)]
+        } else if columnar {
+            column![self.side(&est, true, column_w), self.table(true)]
                 .spacing(12)
                 .width(Length::Fill)
                 .into()
         } else {
             row![
-                container(self.side(&est, false)).width(500).height(Length::Fill),
+                container(self.side(&est, false, column_w))
+                    .width(column_w)
+                    .height(Length::Fill),
                 self.table(false),
             ]
             .spacing(16)
@@ -999,68 +1249,67 @@ impl State {
             .width(Length::Fill)
             .into()
         };
-        let page = column![self.header(narrow), body]
+        let page = column![self.header(columnar), body]
             .spacing(12)
             .width(Length::Fill);
         let frame = container(page.padding(16))
             .width(Length::Fill)
-            .height(if narrow { Length::Shrink } else { Length::Fill })
+            .height(if columnar { Length::Shrink } else { Length::Fill })
             .style(|_| container::Style {
-                background: Some(Background::Color(BG)),
-                text_color: Some(FG),
+                background: Some(Background::Color(paint().bg)),
+                text_color: Some(paint().fg),
                 ..container::Style::default()
             });
-        if narrow {
+        if columnar {
             scrollable(frame).height(Length::Fill).width(Length::Fill).into()
         } else {
             frame.into()
         }
     }
 
-    fn header(&self, narrow: bool) -> Element<'_, Message> {
-        let dot = if self.link_ok { ACCENT } else { AMBER };
-        let status = column![
-            row![
-                image(image::Handle::from_bytes(
-                    include_bytes!("../assets/bandtime-48.png").as_slice(),
-                ))
-                    .width(36)
-                    .height(36),
-                text("BandTime").size(22).font(sans_bold()).color(FG),
-                text(env!("CARGO_PKG_VERSION")).size(12).color(MUTED),
-                text("G3BAM").size(12).color(MUTED),
-                text("FT8 clock from the band").size(14).color(MUTED),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            row![
-                container("").width(8).height(8).style(move |_| container::Style {
-                    background: Some(Background::Color(dot)),
-                    border: Border { radius: 4.0.into(), ..Border::default() },
-                    ..container::Style::default()
-                }),
-                text(self.link.clone()).size(13).color(if self.link_ok { FG } else { AMBER }),
-                text(self.client.clone()).size(13).color(MUTED),
-                text(self.radio.clone()).size(13).font(MONO).color(MUTED),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
+    fn link_line(&self) -> Element<'_, Message> {
+        let dot = if self.link_ok { paint().accent } else { paint().amber };
+        row![
+            container("").width(8).height(8).style(move |_| container::Style {
+                background: Some(Background::Color(dot)),
+                border: Border { radius: 4.0.into(), ..Border::default() },
+                ..container::Style::default()
+            }),
+            text(self.link.clone()).size(13).color(if self.link_ok { paint().fg } else { paint().amber }),
+            text(self.client.clone()).size(13).color(paint().muted),
+            text(self.radio.clone()).size(13).font(MONO).color(paint().muted),
         ]
-        .spacing(4);
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
+    }
 
-        let controls = row![
-            labeled_input("Listen address", &self.bind_text, Message::BindChanged, Length::Fixed(130.0)),
-            labeled_input("Port", &self.port_text, Message::PortChanged, Length::Fixed(72.0)),
-            field_button("Listen", Message::Listen, true),
-            field_button(if self.show_settings { "Back" } else { "Settings" }, Message::ToggleSettings, false),
+    fn header(&self, narrow: bool) -> Element<'_, Message> {
+        let title = row![
+            image(image::Handle::from_bytes(
+                include_bytes!("../assets/bandtime-48.png").as_slice(),
+            ))
+            .width(42)
+            .height(42),
+            text("BandTime").size(22).font(sans_bold()).color(paint().fg),
+            text(env!("CARGO_PKG_VERSION")).size(12).color(paint().muted),
+            text("G3BAM").size(12).color(paint().muted),
         ]
         .spacing(8)
-        .align_y(Alignment::End);
-
+        .align_y(Alignment::Center);
+        let mut status = column![title, self.link_line()].spacing(4);
+        if !narrow {
+            status = status.push(text("FT8 clock from the band").size(14).color(paint().muted));
+        }
+        let settings = field_button(
+            if self.show_settings { "Back" } else { "Settings" },
+            Message::ToggleSettings,
+            false,
+        );
         if narrow {
-            column![status, controls].spacing(8).width(Length::Fill).into()
+            column![status, settings].spacing(8).width(Length::Fill).into()
         } else {
-            row![status, iced::widget::space().width(Length::Fill), controls]
+            row![status, iced::widget::space().width(Length::Fill), settings]
                 .align_y(Alignment::Center)
                 .width(Length::Fill)
                 .into()
@@ -1088,7 +1337,7 @@ impl State {
                 snap.copies, snap.replies
             )
         };
-        let status_color = if snap.last_error.is_empty() { MUTED } else { AMBER };
+        let status_color = if snap.last_error.is_empty() { paint().muted } else { paint().amber };
 
         let mut list = column![].spacing(6);
         for (i, draft) in self.drafts.iter().enumerate() {
@@ -1102,12 +1351,12 @@ impl State {
             .spacing(8)
             .align_y(Alignment::End)];
             if let Some(warn) = warn {
-                line = line.push(text(warn).size(12).color(AMBER));
+                line = line.push(text(warn).size(12).color(paint().amber));
             }
             list = list.push(line.spacing(2));
         }
         let programs: Element<'_, Message> = if self.drafts.is_empty() {
-            text("No other programs yet.").size(13).color(MUTED).into()
+            text("No other programs yet.").size(13).color(paint().muted).into()
         } else if self.drafts.len() > 3 {
             scrollable(list).height(Length::Fixed(168.0)).into()
         } else {
@@ -1127,18 +1376,18 @@ impl State {
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center),
-                text("Listen address is where BandTime waits. Use 127.0.0.1 when WSJT-X (WS) is on this computer, or 0.0.0.0 for every address on this computer. The port must match WSJT-X (WS) → Settings → Reporting. WSJT-X (WS) can only send to one place, so other programs each get their own port in the list.")
+                text("The address and port are in Listening, just above. WSJT-X (WS) can only send to one place, so other programs each get their own port in the list.")
                     .size(13)
-                    .color(MUTED),
+                    .color(paint().muted),
                 text("BandTime repeats every message to those programs, and sends their answers back to WSJT-X (WS). Logging, calling a station, and halt-transmit keep working. BandTime still answers WSJT-X (WS) itself, including while you step the clock.")
                     .size(13)
-                    .color(MUTED),
+                    .color(paint().muted),
                 programs,
                 row![
                     labeled_input("Multicast group", &self.multi_text, Message::MultiChanged, Length::Fixed(150.0)),
                     text("Leave this blank. A group such as 239.255.0.1 is not received by QSO Director or most loggers. Press Listen after changing the address, the port, or this field.")
                         .size(12)
-                        .color(MUTED)
+                        .color(paint().muted)
                         .width(Length::Fill),
                 ]
                 .spacing(8)
@@ -1153,7 +1402,7 @@ impl State {
         .into()
     }
 
-    fn side(&self, est: &Estimate, compact: bool) -> Element<'_, Message> {
+    fn side(&self, est: &Estimate, compact: bool, column_w: f32) -> Element<'_, Message> {
         let shown = if est.count == 0 { None } else { Some(est.shown(self.config.trim_outliers)) };
         let big = match shown {
             Some(v) => format!("{v:+.3}"),
@@ -1170,9 +1419,9 @@ impl State {
             None => "WSJT-X has not sent a decode yet".to_string(),
         };
         let tone = match shown {
-            Some(v) if v.abs() < 0.05 => ACCENT,
-            Some(_) => AMBER,
-            None => MUTED,
+            Some(v) if v.abs() < 0.05 => paint().accent,
+            Some(_) => paint().amber,
+            None => paint().muted,
         };
         let detail = if est.count == 0 {
             "Average uses each station a few times, then drops wild DT values.".into()
@@ -1191,38 +1440,40 @@ impl State {
         };
 
         let ntp = match self.ntp {
-            Some(true) => text("Automatic time is on. A step turns it off, otherwise the computer would put the old time back.").size(13).color(AMBER),
+            Some(true) => text("Automatic time is on. A step turns it off, otherwise the computer would put the old time back.").size(13).color(paint().amber),
             Some(false) if self.config.restore_ntp_on_exit => {
-                text("Automatic time is off while BandTime is open. Closing the window turns it back on.").size(13).color(MUTED)
+                text("Automatic time is off while BandTime is open. Closing the window turns it back on.").size(13).color(paint().muted)
             }
-            Some(false) => text("Automatic time is off, so a correction stays until you turn it on again.").size(13).color(MUTED),
-            None => text("Could not ask the computer about automatic time.").size(13).color(MUTED),
+            Some(false) => text("Automatic time is off, so a correction stays until you turn it on again.").size(13).color(paint().muted),
+            None => text("Could not ask the computer about automatic time.").size(13).color(paint().muted),
         };
         let (hms, zone_name) = clock::format_zoned_hms(&self.config.timezone);
+        let aspect = meter::HEIGHT as f32 / meter::WIDTH as f32;
+        let meter_h = ((column_w - 32.0).max(200.0) * aspect).clamp(140.0, 520.0);
         let meter: Element<'_, Message> = if let Some(handle) = &self.meter {
             image(handle.clone())
                 .width(Length::Fill)
-                .height(270)
-                .content_fit(iced::ContentFit::Contain)
+                .height(meter_h)
+                .content_fit(iced::ContentFit::Fill)
                 .into()
         } else {
-            iced::widget::Space::new().height(200).into()
+            iced::widget::Space::new().height(meter_h).into()
         };
 
         let content = column![
                 row![
                     column![
-                        text("AVERAGE DT").size(12).font(sans_bold()).color(ACCENT),
+                        text("AVERAGE DT").size(12).font(sans_bold()).color(paint().accent),
                         text(big).size(32).font(MONO).color(tone),
                         text(ms).size(14).font(MONO).color(tone),
                     ]
                     .spacing(2)
                     .width(Length::Fill),
                     column![
-                        text("ATOMIC TIME").size(12).font(sans_bold()).color(ACCENT),
-                        text(hms).size(26).font(MONO).color(FG),
-                        text(zone_name).size(11).color(MUTED),
-                        text("The computer clock, in the location from Settings.").size(11).color(MUTED),
+                        text("ATOMIC TIME").size(12).font(sans_bold()).color(paint().accent),
+                        text(hms).size(26).font(MONO).color(paint().fg),
+                        text(zone_name).size(11).color(paint().muted),
+                        text("The computer clock, in the location from Settings.").size(11).color(paint().muted),
                     ]
                     .spacing(2)
                     .align_x(iced::alignment::Horizontal::Right)
@@ -1231,12 +1482,12 @@ impl State {
                 .width(Length::Fill)
                 .align_y(Alignment::Start),
                 meter,
-                text(verdict).size(14).color(FG),
-                text(detail).size(12).color(MUTED),
+                text(verdict).size(14).color(paint().fg),
+                text(detail).size(12).color(paint().muted),
                 iced::widget::Space::new().height(8),
-                text(format!("Strength {:.0}%", self.config.smoothing * 100.0)).size(13).color(MUTED),
+                text(format!("Strength {:.0}%", self.config.smoothing * 100.0)).size(13).color(paint().muted),
                 slider(0.2f32..=1.0, self.config.smoothing as f32, Message::Smoothing).step(0.05_f32),
-                text("100% steps the clock by the full average. Less than that eases it.").size(12).color(MUTED),
+                text("100% steps the clock by the full average. Less than that eases it.").size(12).color(paint().muted),
                 accent_button_fill(
                     if self.busy { "Setting the clock…" } else { "Apply average" },
                     Message::ApplyAverage,
@@ -1261,7 +1512,7 @@ impl State {
                     self.config.hold_label()
                 ))
                 .size(12)
-                .color(MUTED),
+                .color(paint().muted),
                 row![
                     nudge_button("−100", Message::Nudge(-100)),
                     nudge_button("−20", Message::Nudge(-20)),
@@ -1270,7 +1521,7 @@ impl State {
                 ]
                 .spacing(6)
                 .width(Length::Fill),
-                text("Manual nudge, milliseconds").size(12).color(MUTED),
+                text("Manual nudge, milliseconds").size(12).color(paint().muted),
                 ntp,
             ]
             .spacing(8)
@@ -1293,19 +1544,53 @@ impl State {
             .into()
     }
 
+    fn listen_box(&self) -> Element<'_, Message> {
+        boxed(column![
+            text("Listening").size(16).font(sans_bold()).color(paint().fg),
+            row![
+                labeled_input("Listen address", &self.bind_text, Message::BindChanged, Length::Fill),
+                labeled_input("Port", &self.port_text, Message::PortChanged, Length::Fixed(84.0)),
+                field_button("Listen", Message::Listen, true),
+            ]
+            .spacing(8)
+            .align_y(Alignment::End),
+            self.link_line(),
+            text("Use 127.0.0.1 when WSJT-X (WS) is on this computer, or 0.0.0.0 for every address on this computer. The port must match WSJT-X (WS) → Settings → Reporting. Press Listen after a change. The line above stays on the main window as well.")
+                .size(13)
+                .color(paint().muted),
+        ].spacing(8))
+    }
+
+    fn colour_box(&self) -> Element<'_, Message> {
+        let current = scheme_id(&self.config.scheme);
+        boxed(column![
+            text("Colours").size(16).font(sans_bold()).color(paint().fg),
+            text("The list is on the page, not hidden in a menu. System follows Plasma, light or dark.")
+                .size(13)
+                .color(paint().muted),
+            option_button(current == "system", "System", "The same light or dark choice as the desktop.", Message::Scheme("system")),
+            option_button(current == "bandtime", "BandTime", "Green on dark, the look BandTime ships with.", Message::Scheme("bandtime")),
+            option_button(current == "wsjtx", "Beside WSJT-X", "Light grey and blue, so it sits next to WSJT-X.", Message::Scheme("wsjtx")),
+            option_button(current == "night", "Night desk", "Dark blue, for a late session.", Message::Scheme("night")),
+            option_button(current == "paper", "Paper", "Warm light page, for a bright room.", Message::Scheme("paper")),
+            option_button(current == "contrast", "High contrast", "Black, white, and yellow. Easier in glare.", Message::Scheme("contrast")),
+        ].spacing(8))
+    }
+
     fn settings_page(&self) -> Element<'_, Message> {
         let selected = self.zones.iter().find(|z| *z == &self.config.timezone);
         let logs = column(self.log.iter().map(|line| {
-            text(line.clone()).size(12).font(MONO).color(MUTED).into()
+            text(line.clone()).size(12).font(MONO).color(paint().muted).into()
         }));
         let page = column![
-            text("SETTINGS").size(12).font(sans_bold()).color(ACCENT),
+            text("SETTINGS").size(12).font(sans_bold()).color(paint().accent),
+            self.listen_box(),
             self.share_panel(),
             boxed(column![
-                text("Location").size(16).font(sans_bold()).color(FG),
+                text("Location").size(16).font(sans_bold()).color(paint().fg),
                 text("This does not change atomic time. It only chooses how the atomic clock on the main window is written for your town. Pick the time zone you live in.")
                     .size(13)
-                    .color(MUTED),
+                    .color(paint().muted),
                 pick_list(self.zones.as_slice(), selected, Message::Zone)
                     .width(Length::Fill)
                     .text_size(13)
@@ -1320,7 +1605,7 @@ impl State {
                 .align_y(Alignment::End),
             ].spacing(8)),
             boxed(column![
-                text("Atomic clock").size(16).font(sans_bold()).color(FG),
+                text("Atomic clock").size(16).font(sans_bold()).color(paint().fg),
                 check_row(
                     self.config.atomic_on_start,
                     "Set the clock from atomic time when BandTime opens",
@@ -1333,35 +1618,40 @@ impl State {
                 ),
                 text("Both are on so a drifted computer clock does not stop FT8 from decoding. Closing the window gives timekeeping back to the computer.")
                     .size(12)
-                    .color(MUTED),
+                    .color(paint().muted),
                 ghost_button_fill(
                     if self.busy { "Working…" } else { "Set clock from atomic time now" },
                     Message::AtomicNow,
                 ),
             ].spacing(8)),
             boxed(column![
-                text("Band limit").size(16).font(sans_bold()).color(FG),
+                text("Band limit").size(16).font(sans_bold()).color(paint().fg),
                 check_row(
                     self.config.hold_enabled,
                     "Keep the average inside the red lines",
                     Message::HoldToggle,
                 ),
-                pick_list(
-                    HoldChoice::ALL,
-                    Some(HoldChoice::from_ms(self.config.hold_ms)),
-                    Message::HoldPicked,
-                )
-                .width(Length::Fill)
-                .text_size(13)
-                .text_line_height(1.0)
-                .font(SANS)
-                .padding([6, 10]),
-                text("100 ms is the usual target and is the default. 50 ms is tighter. The meter stays black inside this band and turns red outside it. The scale still runs from −200 ms to +200 ms.")
+                text("Both limits are listed here. The meter turns red outside the one you pick, as soon as you pick it.")
+                    .size(13)
+                    .color(paint().muted),
+                option_button(
+                    HoldChoice::from_ms(self.config.hold_ms) == HoldChoice::Ms100,
+                    "±100 ms",
+                    "The usual target, and the default.",
+                    Message::HoldPicked(HoldChoice::Ms100),
+                ),
+                option_button(
+                    HoldChoice::from_ms(self.config.hold_ms) == HoldChoice::Ms50,
+                    "±50 ms",
+                    "Tighter. Red starts closer to zero.",
+                    Message::HoldPicked(HoldChoice::Ms50),
+                ),
+                text("The scale still runs from −200 ms to +200 ms.")
                     .size(12)
-                    .color(MUTED),
+                    .color(paint().muted),
             ].spacing(8)),
             boxed(column![
-                text("Decodes").size(16).font(sans_bold()).color(FG),
+                text("Decodes").size(16).font(sans_bold()).color(paint().fg),
                 check_row(self.config.trim_outliers, "Trim outliers", Message::Trim),
                 check_row(
                     self.config.exclude_low_confidence,
@@ -1370,21 +1660,22 @@ impl State {
                 ),
                 text("Trim outliers sets aside decodes that are wildly off. Ignore low confidence leaves out the faint ones WSJT-X marks.")
                     .size(12)
-                    .color(MUTED),
-                text(format!("Window {} min", self.config.max_age_secs / 60)).size(13).color(FG),
+                    .color(paint().muted),
+                text(format!("Window {} min", self.config.max_age_secs / 60)).size(13).color(paint().fg),
                 text("How long a decode stays in the average. Older ones drop out. A shorter window follows a changing band sooner.")
                     .size(12)
-                    .color(MUTED),
+                    .color(paint().muted),
                 slider(1.0f32..=30.0, (self.config.max_age_secs / 60) as f32, Message::Age).step(1.0_f32),
-                text(format!("Max {} decodes per station", self.config.per_station)).size(13).color(FG),
+                text(format!("Max {} decodes per station", self.config.per_station)).size(13).color(paint().fg),
                 text("How many times one station can count. This stops one loud local station from pulling the average off on its own.")
                     .size(12)
-                    .color(MUTED),
+                    .color(paint().muted),
                 slider(1.0f32..=12.0, self.config.per_station as f32, Message::PerStation).step(1.0_f32),
             ].spacing(8)),
+            self.colour_box(),
             accent_button_fill("Back to the band", Message::ToggleSettings),
             boxed(column![
-                text("Steps").size(16).font(sans_bold()).color(FG),
+                text("Steps").size(16).font(sans_bold()).color(paint().fg),
                 logs,
             ].spacing(6)),
         ]
@@ -1401,11 +1692,11 @@ impl State {
 
     fn table(&self, compact: bool) -> Element<'_, Message> {
         let header = row![
-            cell("UTC", 72.0, MUTED, true),
-            cell("dB", 44.0, MUTED, true),
-            cell("DT", 58.0, ACCENT, true),
-            cell("Freq", 58.0, MUTED, true),
-            cell_fill("Message", MUTED, true),
+            cell("UTC", 72.0, paint().muted, true),
+            cell("dB", 44.0, paint().muted, true),
+            cell("DT", 58.0, paint().accent, true),
+            cell("Freq", 58.0, paint().muted, true),
+            cell_fill("Message", paint().muted, true),
         ]
         .spacing(8)
         .padding([4, 8])
@@ -1419,8 +1710,8 @@ impl State {
             }
             visible += 1;
             let selected = self.selected == Some(row.id);
-            let dt_color = if row.decode.dt.abs() < 0.05 { ACCENT } else { AMBER };
-            let fg = if row.decode.low_confidence { MUTED } else { FG };
+            let dt_color = if row.decode.dt.abs() < 0.05 { paint().accent } else { paint().amber };
+            let fg = if row.decode.low_confidence { paint().muted } else { paint().fg };
             let line = row![
                 cell(&protocol::fmt_clock(row.decode.time_ms), 72.0, fg, false),
                 cell(&format!("{:+}", row.decode.snr), 44.0, fg, false),
@@ -1443,13 +1734,13 @@ impl State {
 
         let body: Element<'_, Message> = if visible == 0 {
             column![
-                text("No decodes in the window").size(16).font(sans_bold()).color(FG),
+                text("No decodes in the window").size(16).font(sans_bold()).color(paint().fg),
                 text("In WS open Settings → Reporting. Set UDP Server to 127.0.0.1 and the port to the number above. Leave “Accept UDP requests” checked, then press Listen. If a logger also needs the messages, turn on sharing and give that logger its own port.")
                     .size(14)
-                    .color(MUTED),
+                    .color(paint().muted),
                 text("A positive DT means that station arrived late, so this computer’s clock is ahead of them. Sync sets the clock back by that DT.")
                     .size(14)
-                    .color(MUTED),
+                    .color(paint().muted),
             ]
             .spacing(8)
             .padding(12)
@@ -1470,12 +1761,12 @@ impl State {
         let sync: Element<'_, Message> = if self.selected.is_some() && !self.busy {
             accent_button(&sync_label, Message::SyncSelected)
         } else {
-            button(text(sync_label).size(14).color(MUTED))
+            button(text(sync_label).size(14).color(paint().muted))
                 .padding([10, 14])
                 .style(|_t, _s| button::Style {
-                    background: Some(Background::Color(SURFACE_2)),
-                    text_color: MUTED,
-                    border: border(6.0, LINE),
+                    background: Some(Background::Color(paint().surface_2)),
+                    text_color: paint().muted,
+                    border: border(6.0, paint().line),
                     ..button::Style::default()
                 })
                 .into()
@@ -1484,7 +1775,7 @@ impl State {
         container(
             column![
                 row![
-                    text("BAND ACTIVITY").size(12).font(sans_bold()).color(ACCENT),
+                    text("BAND ACTIVITY").size(12).font(sans_bold()).color(paint().accent),
                     iced::widget::space().width(Length::Fill),
                     check_row(self.config.cq_only, "CQ only", Message::CqOnly),
                     ghost_button("Clear", Message::ClearDecodes),
@@ -1493,10 +1784,10 @@ impl State {
                 .align_y(Alignment::Center),
                 text("DT is the column WSJT-X prints between dB and frequency. Click a row, then sync the clock to that station.")
                     .size(13)
-                    .color(MUTED),
+                    .color(paint().muted),
                 header,
                 body,
-                row![sync, text(format!("{} decodes", self.decode_count)).size(12).color(MUTED)]
+                row![sync, text(format!("{} decodes", self.decode_count)).size(12).color(paint().muted)]
                     .spacing(12)
                     .align_y(Alignment::Center),
             ]
@@ -1523,9 +1814,9 @@ fn boxed<'a>(inner: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
 
 fn card_style() -> container::Style {
     container::Style {
-        background: Some(Background::Color(SURFACE)),
-        text_color: Some(FG),
-        border: border(10.0, LINE),
+        background: Some(Background::Color(paint().surface)),
+        text_color: Some(paint().fg),
+        border: border(10.0, paint().line),
         ..container::Style::default()
     }
 }
@@ -1568,7 +1859,7 @@ fn labeled_input_at<'a>(
     width: impl Into<Length>,
 ) -> Element<'a, Message> {
     column![
-        text(label).size(11).color(MUTED).font(SANS),
+        text(label).size(11).color(paint().muted).font(SANS),
         text_input("", value)
             .on_input(on_input)
             .width(width)
@@ -1596,22 +1887,52 @@ fn centered_label(label: &str, color: Color, bold: bool) -> iced::widget::Text<'
     widget
 }
 
+fn scheme_id(raw: &str) -> &'static str {
+    match raw {
+        "system" => "system",
+        "wsjtx" => "wsjtx",
+        "night" => "night",
+        "paper" => "paper",
+        "contrast" => "contrast",
+        _ => "bandtime",
+    }
+}
+
+fn option_button(on: bool, title: &'static str, note: &'static str, msg: Message) -> Element<'static, Message> {
+    let title_c = if on { paint().accent_ink } else { paint().fg };
+    let note_c = if on { paint().accent_ink } else { paint().muted };
+    button(
+        column![
+            text(title).size(14).font(sans_bold()).color(title_c),
+            text(note).size(12).color(note_c),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+    )
+    .on_press(msg)
+    .padding([8, 12])
+    .width(Length::Fill)
+    .style(move |_theme, status| if on { accent_style(status) } else { ghost_style(status) })
+    .into()
+}
+
 fn accent_style(status: button::Status) -> button::Style {
+    let p = paint();
     let bg = match status {
-        button::Status::Hovered => Color::from_rgb8(0xe7, 0xff, 0x86),
-        button::Status::Pressed => Color::from_rgb8(0xb5, 0xd2, 0x3c),
-        _ => ACCENT,
+        button::Status::Hovered => p.accent_hover,
+        button::Status::Pressed => p.accent_press,
+        _ => p.accent,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: ACCENT_INK,
+        text_color: p.accent_ink,
         border: border(6.0, Color::TRANSPARENT),
         ..button::Style::default()
     }
 }
 
 fn accent_button(label: &str, msg: Message) -> Element<'static, Message> {
-    button(centered_label(label, ACCENT_INK, true))
+    button(centered_label(label, paint().accent_ink, true))
         .on_press(msg)
         .padding([6, 14])
         .style(|_theme, status| accent_style(status))
@@ -1619,7 +1940,7 @@ fn accent_button(label: &str, msg: Message) -> Element<'static, Message> {
 }
 
 fn accent_button_fill(label: &str, msg: Message) -> Element<'static, Message> {
-    button(centered_label(label, ACCENT_INK, true).width(Length::Fill))
+    button(centered_label(label, paint().accent_ink, true).width(Length::Fill))
         .on_press(msg)
         .padding([6, 12])
         .width(Length::Fill)
@@ -1630,12 +1951,12 @@ fn accent_button_fill(label: &str, msg: Message) -> Element<'static, Message> {
 fn check_row(on: bool, label: &'static str, to_msg: fn(bool) -> Message) -> Element<'static, Message> {
     row![
         checkbox(on).size(16).on_toggle(to_msg),
-        button(text(label).size(14).line_height(1.0).font(SANS).color(FG))
+        button(text(label).size(14).line_height(1.0).font(SANS).color(paint().fg))
             .on_press(to_msg(!on))
             .padding(0)
             .style(|_theme, _status| button::Style {
                 background: None,
-                text_color: FG,
+                text_color: paint().fg,
                 border: Border {
                     color: Color::TRANSPARENT,
                     width: 0.0,
@@ -1650,19 +1971,19 @@ fn check_row(on: bool, label: &'static str, to_msg: fn(bool) -> Message) -> Elem
 }
 
 fn ghost_button_fill(label: &str, msg: Message) -> Element<'static, Message> {
-    button(centered_label(label, FG, false).width(Length::Fill))
+    button(centered_label(label, paint().fg, false).width(Length::Fill))
         .on_press(msg)
         .padding([6, 12])
         .width(Length::Fill)
         .style(|_theme, status| {
             let bg = match status {
-                button::Status::Hovered => Color::from_rgb8(0x2e, 0x36, 0x24),
-                _ => SURFACE_2,
+                button::Status::Hovered => paint().ghost_hover,
+                _ => paint().surface_2,
             };
             button::Style {
                 background: Some(Background::Color(bg)),
-                text_color: FG,
-                border: border(6.0, LINE),
+                text_color: paint().fg,
+                border: border(6.0, paint().line),
                 ..button::Style::default()
             }
         })
@@ -1670,19 +1991,19 @@ fn ghost_button_fill(label: &str, msg: Message) -> Element<'static, Message> {
 }
 
 fn nudge_button(label: &str, msg: Message) -> Element<'static, Message> {
-    button(centered_label(label, FG, false).width(Length::Fill))
+    button(centered_label(label, paint().fg, false).width(Length::Fill))
         .on_press(msg)
         .padding([6, 4])
         .width(Length::Fill)
         .style(|_theme, status| {
             let bg = match status {
-                button::Status::Hovered => Color::from_rgb8(0x2e, 0x36, 0x24),
-                _ => SURFACE_2,
+                button::Status::Hovered => paint().ghost_hover,
+                _ => paint().surface_2,
             };
             button::Style {
                 background: Some(Background::Color(bg)),
-                text_color: FG,
-                border: border(6.0, LINE),
+                text_color: paint().fg,
+                border: border(6.0, paint().line),
                 ..button::Style::default()
             }
         })
@@ -1690,7 +2011,7 @@ fn nudge_button(label: &str, msg: Message) -> Element<'static, Message> {
 }
 
 fn field_button(label: &str, msg: Message, accent: bool) -> Element<'static, Message> {
-    let ink = if accent { ACCENT_INK } else { FG };
+    let ink = if accent { paint().accent_ink } else { paint().fg };
     button(
         text(label.to_string())
             .size(13)
@@ -1706,13 +2027,13 @@ fn field_button(label: &str, msg: Message, accent: bool) -> Element<'static, Mes
 
 fn ghost_style(status: button::Status) -> button::Style {
     let bg = match status {
-        button::Status::Hovered => Color::from_rgb8(0x2e, 0x36, 0x24),
-        _ => SURFACE_2,
+        button::Status::Hovered => paint().ghost_hover,
+        _ => paint().surface_2,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: FG,
-        border: border(6.0, LINE),
+        text_color: paint().fg,
+        border: border(6.0, paint().line),
         ..button::Style::default()
     }
 }
@@ -1723,7 +2044,7 @@ fn ghost_button(label: &str, msg: Message) -> Element<'static, Message> {
             .size(13)
             .line_height(1.3)
             .font(SANS)
-            .color(FG),
+            .color(paint().fg),
     )
     .on_press(msg)
     .padding([6, 12])
@@ -1733,19 +2054,19 @@ fn ghost_button(label: &str, msg: Message) -> Element<'static, Message> {
 
 fn row_button(selected: bool, status: button::Status) -> button::Style {
     let bg = if selected {
-        SELECT
+        paint().select
     } else if matches!(status, button::Status::Hovered) {
-        SURFACE_2
+        paint().surface_2
     } else {
         Color::TRANSPARENT
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: FG,
+        text_color: paint().fg,
         border: Border {
             radius: 4.0.into(),
             width: if selected { 1.0 } else { 0.0 },
-            color: if selected { ACCENT } else { Color::TRANSPARENT },
+            color: if selected { paint().accent } else { Color::TRANSPARENT },
         },
         ..button::Style::default()
     }

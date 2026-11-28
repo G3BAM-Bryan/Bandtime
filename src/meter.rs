@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use fontdue::{Font, FontSettings};
 use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
-pub const WIDTH: u32 = 1000;
+pub const WIDTH: u32 = 880;
 pub const HEIGHT: u32 = 560;
 
 const FONT_BYTES: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf");

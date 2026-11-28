@@ -21,6 +21,8 @@ mkdir -p \
   "$STAGE/usr/share/applications" \
   "$STAGE/usr/share/metainfo" \
   "$STAGE/usr/share/icons/hicolor/48x48/apps" \
+  "$STAGE/usr/share/icons/hicolor/64x64/apps" \
+  "$STAGE/usr/share/icons/hicolor/128x128/apps" \
   "$STAGE/usr/share/icons/hicolor/256x256/apps" \
   "$STAGE/usr/share/polkit-1/actions" \
   "$STAGE/usr/share/polkit-1/rules.d" \
@@ -29,8 +31,10 @@ mkdir -p \
 install -m 0755 target/release/bandtime "$STAGE/usr/bin/bandtime"
 install -m 0755 target/release/bandtime-setclock "$STAGE/usr/bin/bandtime-setclock"
 install -m 0644 packaging/bandtime.desktop "$STAGE/usr/share/applications/bandtime.desktop"
-install -m 0644 packaging/net.bandtime.metainfo.xml "$STAGE/usr/share/metainfo/bandtime.metainfo.xml"
+install -m 0644 packaging/net.bandtime.metainfo.xml "$STAGE/usr/share/metainfo/net.bandtime.BandTime.metainfo.xml"
 install -m 0644 assets/bandtime-48.png "$STAGE/usr/share/icons/hicolor/48x48/apps/bandtime.png"
+install -m 0644 assets/bandtime-64.png "$STAGE/usr/share/icons/hicolor/64x64/apps/bandtime.png"
+install -m 0644 assets/bandtime-128.png "$STAGE/usr/share/icons/hicolor/128x128/apps/bandtime.png"
 install -m 0644 assets/bandtime-256.png "$STAGE/usr/share/icons/hicolor/256x256/apps/bandtime.png"
 install -m 0644 packaging/net.bandtime.policy "$STAGE/usr/share/polkit-1/actions/net.bandtime.policy"
 install -m 0644 packaging/50-bandtime.rules "$STAGE/usr/share/polkit-1/rules.d/50-bandtime.rules"
