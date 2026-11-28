@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            label: Windows x64
+            archive: bandtime-windows-x64.zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            label: macOS Apple silicon
+            archive: bandtime-macos-apple.zip
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            label: macOS Intel
+            archive: bandtime-macos-intel.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Zip Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path BandTime | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/bandtime.exe" BandTime/
+          Copy-Item "target/${{ matrix.target }}/release/bandtime-setclock.exe" BandTime/
+          Compress-Archive -Path BandTime -DestinationPath "${{ matrix.archive }}"
+      - name: Zip macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p BandTime
+          cp "target/${{ matrix.target }}/release/bandtime" BandTime/
+          cp "target/${{ matrix.target }}/release/bandtime-setclock" BandTime/
+          chmod 755 BandTime/bandtime BandTime/bandtime-setclock
+          codesign --force --sign - BandTime/bandtime BandTime/bandtime-setclock || true
+          ditto -c -k BandTime "${{ matrix.archive }}"
+      - name: Attach to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.archive }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

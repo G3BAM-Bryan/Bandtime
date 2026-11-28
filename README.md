@@ -28,6 +28,20 @@ cargo build --release
 sh packaging/build-deb.sh
 ```
 
+## Windows
+
+Download `bandtime-windows-x64.zip` from the [GitHub releases](https://github.com/G3BAM-Bryan/Bandtime/releases). Unzip it. Keep `bandtime.exe` and `bandtime-setclock.exe` in the same folder, and start `bandtime.exe`.
+
+The first launch may show Windows SmartScreen. Choose **More info**, then **Run anyway**. When BandTime steps the clock, approve the administrator prompt.
+
+## Mac
+
+Download the zip that matches the Mac from the same releases page: `bandtime-macos-apple.zip` for Apple silicon, `bandtime-macos-intel.zip` for Intel. Unzip it. Keep `bandtime` and `bandtime-setclock` in the same folder.
+
+The app is not notarized. The first time, right-click `bandtime`, choose **Open**, then **Open** again. macOS asks for an administrator password when the clock changes.
+
+Settings still uses a time-zone name such as `Europe/London` or `America/New_York`. On Windows the common names in that list are translated; other names are left as they are on Linux and Mac.
+
 ## Point WS at it
 
 1. WS or WSJT-X → **Settings → Reporting**

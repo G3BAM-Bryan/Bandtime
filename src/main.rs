@@ -432,7 +432,10 @@ fn main() -> iced::Result {
     window.size = iced::Size::new(1120.0, 860.0);
     window.min_size = Some(iced::Size::new(440.0, 480.0));
     window.icon = icon;
-    window.platform_specific.application_id = "bandtime".to_string();
+    #[cfg(target_os = "linux")]
+    {
+        window.platform_specific.application_id = "bandtime".to_string();
+    }
 
     iced::application(State::new, State::update, State::view)
         .title(State::title)
