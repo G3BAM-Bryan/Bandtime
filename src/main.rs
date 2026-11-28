@@ -991,7 +991,7 @@ impl State {
                 .into()
         } else {
             row![
-                container(self.side(&est, false)).width(380).height(Length::Fill),
+                container(self.side(&est, false)).width(500).height(Length::Fill),
                 self.table(false),
             ]
             .spacing(16)
@@ -1198,20 +1198,38 @@ impl State {
             Some(false) => text("Automatic time is off, so a correction stays until you turn it on again.").size(13).color(MUTED),
             None => text("Could not ask the computer about automatic time.").size(13).color(MUTED),
         };
+        let (hms, zone_name) = clock::format_zoned_hms(&self.config.timezone);
         let meter: Element<'_, Message> = if let Some(handle) = &self.meter {
             image(handle.clone())
                 .width(Length::Fill)
-                .height(220)
+                .height(270)
                 .content_fit(iced::ContentFit::Contain)
                 .into()
         } else {
-            iced::widget::Space::new().height(168).into()
+            iced::widget::Space::new().height(200).into()
         };
 
         let content = column![
-                text("AVERAGE DT").size(12).font(sans_bold()).color(ACCENT),
-                text(big).size(40).font(MONO).color(tone),
-                text(ms).size(16).font(MONO).color(tone),
+                row![
+                    column![
+                        text("AVERAGE DT").size(12).font(sans_bold()).color(ACCENT),
+                        text(big).size(32).font(MONO).color(tone),
+                        text(ms).size(14).font(MONO).color(tone),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    column![
+                        text("ATOMIC TIME").size(12).font(sans_bold()).color(ACCENT),
+                        text(hms).size(26).font(MONO).color(FG),
+                        text(zone_name).size(11).color(MUTED),
+                        text("The computer clock, in the location from Settings.").size(11).color(MUTED),
+                    ]
+                    .spacing(2)
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .width(Length::Fill),
+                ]
+                .width(Length::Fill)
+                .align_y(Alignment::Start),
                 meter,
                 text(verdict).size(14).color(FG),
                 text(detail).size(12).color(MUTED),
@@ -1239,7 +1257,7 @@ impl State {
                 .font(SANS)
                 .padding([6, 10]),
                 text(format!(
-                    "The green band is {}. Automatic correction uses the average and the strength above.",
+                    "Red on the meter is outside {}. Automatic correction uses the average and the strength above.",
                     self.config.hold_label()
                 ))
                 .size(12)
@@ -1254,10 +1272,6 @@ impl State {
                 .width(Length::Fill),
                 text("Manual nudge, milliseconds").size(12).color(MUTED),
                 ntp,
-                text(format!("Window {} min", self.config.max_age_secs / 60)).size(13).color(MUTED),
-                slider(1.0f32..=30.0, (self.config.max_age_secs / 60) as f32, Message::Age).step(1.0_f32),
-                text(format!("Max {} decodes per station", self.config.per_station)).size(13).color(MUTED),
-                slider(1.0f32..=12.0, self.config.per_station as f32, Message::PerStation).step(1.0_f32),
             ]
             .spacing(8)
             .padding(16)
@@ -1287,72 +1301,92 @@ impl State {
         let page = column![
             text("SETTINGS").size(12).font(sans_bold()).color(ACCENT),
             self.share_panel(),
-            text("Location").size(16).font(sans_bold()).color(FG),
-            text("Atomic time is the same everywhere. The time zone only decides what the local clock shows.")
-                .size(13)
-                .color(MUTED),
-            pick_list(self.zones.as_slice(), selected, Message::Zone)
+            boxed(column![
+                text("Location").size(16).font(sans_bold()).color(FG),
+                text("This does not change atomic time. It only chooses how the atomic clock on the main window is written for your town. Pick the time zone you live in.")
+                    .size(13)
+                    .color(MUTED),
+                pick_list(self.zones.as_slice(), selected, Message::Zone)
+                    .width(Length::Fill)
+                    .text_size(13)
+                    .text_line_height(1.0)
+                    .font(SANS)
+                    .padding([6, 10]),
+                row![
+                    labeled_input_at("Other time zone", &self.zone_text, Message::ZoneTyped, Length::Fill),
+                    ghost_button("Use", Message::ZoneApply),
+                ]
+                .spacing(8)
+                .align_y(Alignment::End),
+            ].spacing(8)),
+            boxed(column![
+                text("Atomic clock").size(16).font(sans_bold()).color(FG),
+                check_row(
+                    self.config.atomic_on_start,
+                    "Set the clock from atomic time when BandTime opens",
+                    Message::AtomicOnStart,
+                ),
+                check_row(
+                    self.config.restore_ntp_on_exit,
+                    "Turn automatic time back on when BandTime closes",
+                    Message::RestoreNtp,
+                ),
+                text("Both are on so a drifted computer clock does not stop FT8 from decoding. Closing the window gives timekeeping back to the computer.")
+                    .size(12)
+                    .color(MUTED),
+                ghost_button_fill(
+                    if self.busy { "Working…" } else { "Set clock from atomic time now" },
+                    Message::AtomicNow,
+                ),
+            ].spacing(8)),
+            boxed(column![
+                text("Band limit").size(16).font(sans_bold()).color(FG),
+                check_row(
+                    self.config.hold_enabled,
+                    "Keep the average inside the red lines",
+                    Message::HoldToggle,
+                ),
+                pick_list(
+                    HoldChoice::ALL,
+                    Some(HoldChoice::from_ms(self.config.hold_ms)),
+                    Message::HoldPicked,
+                )
                 .width(Length::Fill)
                 .text_size(13)
                 .text_line_height(1.0)
                 .font(SANS)
                 .padding([6, 10]),
-            row![
-                labeled_input_at("Other time zone", &self.zone_text, Message::ZoneTyped, Length::Fill),
-                ghost_button("Use", Message::ZoneApply),
-            ]
-            .spacing(8)
-            .align_y(Alignment::End),
-            text("Atomic clock").size(16).font(sans_bold()).color(FG),
-            check_row(
-                self.config.atomic_on_start,
-                "Set the clock from atomic time when BandTime opens",
-                Message::AtomicOnStart,
-            ),
-            check_row(
-                self.config.restore_ntp_on_exit,
-                "Turn automatic time back on when BandTime closes",
-                Message::RestoreNtp,
-            ),
-            text("Both are on so a drifted computer clock does not stop FT8 from decoding. Closing the window gives timekeeping back to the computer.")
-                .size(12)
-                .color(MUTED),
-            ghost_button_fill(
-                if self.busy { "Working…" } else { "Set clock from atomic time now" },
-                Message::AtomicNow,
-            ),
-            text("Band limit").size(16).font(sans_bold()).color(FG),
-            check_row(
-                self.config.hold_enabled,
-                "Keep the average inside the green band",
-                Message::HoldToggle,
-            ),
-            pick_list(
-                HoldChoice::ALL,
-                Some(HoldChoice::from_ms(self.config.hold_ms)),
-                Message::HoldPicked,
-            )
-            .width(Length::Fill)
-            .text_size(13)
-            .text_line_height(1.0)
-            .font(SANS)
-            .padding([6, 10]),
-            text("100 ms is the usual target and is the default. 50 ms is tighter. Green on the meter is this band. The scale still runs from −200 ms to +200 ms.")
-                .size(12)
-                .color(MUTED),
-            text("Decodes").size(16).font(sans_bold()).color(FG),
-            check_row(self.config.trim_outliers, "Trim outliers", Message::Trim),
-            check_row(
-                self.config.exclude_low_confidence,
-                "Ignore low confidence",
-                Message::ExcludeLow,
-            ),
-            text("Trim outliers sets aside decodes that are wildly off. Ignore low confidence leaves out the faint ones WSJT-X marks.")
-                .size(12)
-                .color(MUTED),
+                text("100 ms is the usual target and is the default. 50 ms is tighter. The meter stays black inside this band and turns red outside it. The scale still runs from −200 ms to +200 ms.")
+                    .size(12)
+                    .color(MUTED),
+            ].spacing(8)),
+            boxed(column![
+                text("Decodes").size(16).font(sans_bold()).color(FG),
+                check_row(self.config.trim_outliers, "Trim outliers", Message::Trim),
+                check_row(
+                    self.config.exclude_low_confidence,
+                    "Ignore low confidence",
+                    Message::ExcludeLow,
+                ),
+                text("Trim outliers sets aside decodes that are wildly off. Ignore low confidence leaves out the faint ones WSJT-X marks.")
+                    .size(12)
+                    .color(MUTED),
+                text(format!("Window {} min", self.config.max_age_secs / 60)).size(13).color(FG),
+                text("How long a decode stays in the average. Older ones drop out. A shorter window follows a changing band sooner.")
+                    .size(12)
+                    .color(MUTED),
+                slider(1.0f32..=30.0, (self.config.max_age_secs / 60) as f32, Message::Age).step(1.0_f32),
+                text(format!("Max {} decodes per station", self.config.per_station)).size(13).color(FG),
+                text("How many times one station can count. This stops one loud local station from pulling the average off on its own.")
+                    .size(12)
+                    .color(MUTED),
+                slider(1.0f32..=12.0, self.config.per_station as f32, Message::PerStation).step(1.0_f32),
+            ].spacing(8)),
             accent_button_fill("Back to the band", Message::ToggleSettings),
-            text("Steps").size(12).font(sans_bold()).color(MUTED),
-            logs,
+            boxed(column![
+                text("Steps").size(16).font(sans_bold()).color(FG),
+                logs,
+            ].spacing(6)),
         ]
         .spacing(8)
         .padding(16)
@@ -1481,6 +1515,10 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn boxed<'a>(inner: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(inner.into()).padding(12).width(Length::Fill).style(|_| card_style()).into()
 }
 
 fn card_style() -> container::Style {

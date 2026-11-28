@@ -9,8 +9,38 @@
 
 use std::io;
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_STEP_SECS: f64 = 2.0;
+
+/// Clock time as HH:MM:SS in `zone`, plus the zone name to show under it.
+/// The computer clock is what BandTime keeps aligned with atomic time.
+/// The zone is only how that instant is written for the place in Settings.
+pub fn format_zoned_hms(zone: &str) -> (String, String) {
+    let zone = if zone.is_empty() { "UTC" } else { zone };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    static CACHE: Mutex<(u64, String, String)> = Mutex::new((u64::MAX, String::new(), String::new()));
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.0 == now && cache.1 == zone {
+        return (cache.2.clone(), zone.to_string());
+    }
+    let hms = Command::new("date")
+        .env("TZ", zone)
+        .arg("+%H:%M:%S")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() == 8)
+        .unwrap_or_else(|| {
+            let s = now % 86_400;
+            format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+        });
+    *cache = (now, zone.to_string(), hms.clone());
+    (hms, zone.to_string())
+}
 
 #[derive(Debug)]
 pub enum ClockError {

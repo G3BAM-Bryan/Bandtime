@@ -66,6 +66,6 @@ Steps larger than 2 seconds from the band average are refused. **Apply average**
 
 While BandTime is open it can set the clock from an atomic time server when the window opens, and turn the computer’s automatic time back on when the window closes. Both are on by default, and either can be switched off in Settings. **Set clock from atomic time** does that correction immediately. Settings also chooses the time zone and whether the gauge should hold the average inside ±100 ms (the default) or ±50 ms.
 
-The gauge runs from −200 ms to +200 ms. Zero is straight up. Green is the band you chose. Red is outside it.
+The gauge is an analog meter from −200 ms to +200 ms. Zero is straight up. The scale is black inside the band you chose and red outside it. The numbers sit above the scale.
 
 On a Wayland Plasma session the window opens through XWayland (`xwayland` package), which Debian KDE installs by default.

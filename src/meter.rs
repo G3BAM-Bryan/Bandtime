@@ -1,106 +1,88 @@
-//! Thick semicircle gauge. Zero is straight up. Left is early, right is late.
-//! Green covers the chosen band. Red is outside it. Labels use Liberation Sans (OFL).
+//! Analog meter. Zero is straight up. Left is early, right is late.
+//! The face is a wide cream scale, like a moving-coil instrument. "ms" sits in the middle.
+//! Red covers the part of the scale outside the chosen band.
 
 use std::sync::OnceLock;
 
 use fontdue::{Font, FontSettings};
-use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
-pub const WIDTH: u32 = 760;
-pub const HEIGHT: u32 = 420;
+pub const WIDTH: u32 = 1000;
+pub const HEIGHT: u32 = 560;
 
 const FONT_BYTES: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf");
+const BOLD_BYTES: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
 
-/// `dt_ms` is the average error. `band_ms` is the half-width of the green zone.
+/// `dt_ms` is the average error. `band_ms` is the half-width of the safe zone.
 /// The scale is always −200 ms to +200 ms. Returns straight RGBA pixels.
 pub fn draw(dt_ms: Option<f32>, band_ms: f32) -> Vec<u8> {
     let mut pixmap = Pixmap::new(WIDTH, HEIGHT).expect("meter pixmap");
+    pixmap.fill(color(0x1a, 0x16, 0x12));
+    fill_rect(&mut pixmap, 8.0, 8.0, WIDTH as f32 - 16.0, HEIGHT as f32 - 16.0, color(0xf3, 0xe6, 0xc4));
+    stroke_rect(&mut pixmap, 8.0, 8.0, WIDTH as f32 - 16.0, HEIGHT as f32 - 16.0, color(0xc8, 0xb4, 0x86), 1.5);
+    stroke_rect(&mut pixmap, 3.0, 3.0, WIDTH as f32 - 6.0, HEIGHT as f32 - 6.0, color(0x2a, 0x24, 0x1c), 5.0);
+
     let cx = WIDTH as f32 / 2.0;
-    let cy = 352.0;
-    let outer = 330.0;
-    let inner = 250.0;
-    let mid = (outer + inner) / 2.0;
+    let cy = 518.0;
+    let radius = 400.0;
     let band = band_ms.clamp(10.0, 190.0);
+    let ink = color(0x1a, 0x18, 0x14);
+    let red = color(0xc4, 0x28, 0x22);
 
-    let red = color(0xc4, 0x38, 0x32);
-    let green = color(0x2f, 0x9a, 0x46);
-    fill_span(&mut pixmap, cx, cy, outer, inner, -200.0, -band, red);
-    fill_span(&mut pixmap, cx, cy, outer, inner, band, 200.0, red);
-    fill_span(&mut pixmap, cx, cy, outer, inner, -band, band, green);
-    stroke_span(&mut pixmap, cx, cy, mid, -200.0, 200.0, color_a(255, 255, 255, 210), 2.4);
+    // Red zone sits under the scale, outside the band. Ticks above it stay visible.
+    fill_span(&mut pixmap, cx, cy, radius + 3.0, radius - 36.0, -200.0, -band, red);
+    fill_span(&mut pixmap, cx, cy, radius + 3.0, radius - 36.0, band, 200.0, red);
+    stroke_span(&mut pixmap, cx, cy, radius, -200.0, 200.0, ink, 2.4);
 
-    let tick_ink = color(0xee, 0xee, 0xea);
-    for mark in [-200.0_f32, -band, 0.0, band, 200.0] {
-        let len = if mark == 0.0 { 18.0 } else { 14.0 };
-        tick(&mut pixmap, cx, cy, inner, mark, len, tick_ink);
+    let mut mark = -200.0_f32;
+    while mark <= 200.0 + 0.1 {
+        let abs = mark.abs();
+        let (len, width) = if abs % 100.0 < 0.1 {
+            (28.0, 2.3)
+        } else if abs % 50.0 < 0.1 {
+            (18.0, 1.7)
+        } else {
+            (10.0, 1.25)
+        };
+        let tone = if abs > band + 0.1 { red } else { ink };
+        tick(&mut pixmap, cx, cy, radius - 1.0, mark, len, tone, width);
+        mark += 20.0;
     }
 
     let font = font();
-    let label = color(0xe8, 0xea, 0xe4);
-    let label_r = inner - 46.0;
-    blit(font, &mut pixmap, "0 ms", cx, cy - label_r, 22.0, label, Align::Center);
-    blit(
-        font,
-        &mut pixmap,
-        &with_ms(band),
-        cx + label_r * angle(band).cos(),
-        cy - label_r * angle(band).sin() + 6.0,
-        20.0,
-        label,
-        Align::Center,
-    );
-    blit(
-        font,
-        &mut pixmap,
-        &with_ms(-band),
-        cx + label_r * angle(-band).cos(),
-        cy - label_r * angle(-band).sin() + 6.0,
-        20.0,
-        label,
-        Align::Center,
-    );
-    let end_y = cy - inner * angle(-200.0).sin() + 74.0;
-    blit(
-        font,
-        &mut pixmap,
-        "−200 ms",
-        cx + ((outer + inner) / 2.0) * angle(-200.0).cos(),
-        end_y,
-        22.0,
-        label,
-        Align::Center,
-    );
-    blit(
-        font,
-        &mut pixmap,
-        "+200 ms",
-        cx + ((outer + inner) / 2.0) * angle(200.0).cos(),
-        end_y,
-        22.0,
-        label,
-        Align::Center,
-    );
+    let label_r = radius + 58.0;
+    for ms in [-200.0_f32, -100.0, 0.0, 100.0, 200.0] {
+        let ang = angle(ms);
+        let tone = if ms.abs() > band + 0.1 { red } else { ink };
+        blit(
+            font,
+            &mut pixmap,
+            &scale_label(ms),
+            cx + label_r * ang.cos(),
+            cy - label_r * ang.sin() - 2.0,
+            26.0,
+            tone,
+            Align::Center,
+        );
+    }
 
     let shown = dt_ms.unwrap_or(0.0).clamp(-200.0, 200.0);
-    let needle = if dt_ms.is_none() {
-        color(0x9a, 0xa5, 0x8c)
-    } else {
-        color(0xc6, 0xef, 0x3a)
-    };
     let ang = angle(shown);
-    let reach = inner * 0.62;
+    let reach = radius - 8.0;
     stroke_line(
         &mut pixmap,
         cx,
         cy,
         cx + reach * ang.cos(),
         cy - reach * ang.sin(),
-        needle,
-        4.5,
+        ink,
+        2.8,
     );
-
-    stroke_circle(&mut pixmap, cx, cy, 16.0, color(0xd5, 0xd8, 0xce), 2.5);
-    fill_circle(&mut pixmap, cx, cy, 13.0, color(0x14, 0x16, 0x12));
+    // Letters sit on top of the needle so a near-zero reading does not strike them out.
+    blit(bold_font(), &mut pixmap, "ms", cx, cy - radius * 0.50, 68.0, ink, Align::Center);
+    fill_circle(&mut pixmap, cx, cy, 14.0, color(0xf7, 0xf1, 0xe2));
+    stroke_circle(&mut pixmap, cx, cy, 14.0, ink, 2.2);
+    fill_circle(&mut pixmap, cx, cy, 5.0, ink);
 
     unpremultiply(pixmap.data().to_vec())
 }
@@ -133,7 +115,7 @@ fn fill_span(pixmap: &mut Pixmap, cx: f32, cy: f32, outer: f32, inner: f32, from
 
 fn stroke_span(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, from_ms: f32, to_ms: f32, color: Color, width: f32) {
     let mut path = PathBuilder::new();
-    let steps = 56;
+    let steps = 64;
     for i in 0..=steps {
         let t = i as f32 / steps as f32;
         let (x, y) = polar(cx, cy, radius, from_ms + (to_ms - from_ms) * t);
@@ -154,13 +136,43 @@ fn stroke_span(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, from_ms: f32,
     }
 }
 
-fn tick(pixmap: &mut Pixmap, cx: f32, cy: f32, inner: f32, ms: f32, len: f32, color: Color) {
+fn tick(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, ms: f32, len: f32, color: Color, width: f32) {
     let ang = angle(ms);
-    let x1 = cx + (inner - 2.0) * ang.cos();
-    let y1 = cy - (inner - 2.0) * ang.sin();
-    let x2 = cx + (inner - 2.0 - len) * ang.cos();
-    let y2 = cy - (inner - 2.0 - len) * ang.sin();
-    stroke_line(pixmap, x1, y1, x2, y2, color, 2.4);
+    let x1 = cx + radius * ang.cos();
+    let y1 = cy - radius * ang.sin();
+    let x2 = cx + (radius + len) * ang.cos();
+    let y2 = cy - (radius + len) * ang.sin();
+    stroke_line(pixmap, x1, y1, x2, y2, color, width);
+}
+
+fn fill_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, color: Color) {
+    let mut path = PathBuilder::new();
+    if let Some(rect) = Rect::from_xywh(x, y, w, h) {
+        path.push_rect(rect);
+    }
+    if let Some(path) = path.finish() {
+        let mut paint = Paint::default();
+        paint.anti_alias = true;
+        paint.shader = tiny_skia::Shader::SolidColor(color);
+        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+fn stroke_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, color: Color, width: f32) {
+    let mut path = PathBuilder::new();
+    path.move_to(x, y);
+    path.line_to(x + w, y);
+    path.line_to(x + w, y + h);
+    path.line_to(x, y + h);
+    path.close();
+    if let Some(path) = path.finish() {
+        let mut paint = Paint::default();
+        paint.anti_alias = true;
+        paint.shader = tiny_skia::Shader::SolidColor(color);
+        let mut stroke = Stroke::default();
+        stroke.width = width;
+        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
 }
 
 fn stroke_line(pixmap: &mut Pixmap, x1: f32, y1: f32, x2: f32, y2: f32, color: Color, width: f32) {
@@ -211,20 +223,20 @@ fn polar(cx: f32, cy: f32, radius: f32, ms: f32) -> (f32, f32) {
 /// The arc is a shallow smile, not a semicircle.
 pub fn angle(ms: f32) -> f32 {
     let t = (ms.clamp(-200.0, 200.0) + 200.0) / 400.0;
-    let lift = 46.0_f32.to_radians();
+    let lift = 36.0_f32.to_radians();
     let start = std::f32::consts::PI - lift;
     let end = lift;
     start + (end - start) * t
 }
 
-fn with_ms(ms: f32) -> String {
+fn scale_label(ms: f32) -> String {
     let n = ms.round() as i32;
     if n > 0 {
-        format!("+{n} ms")
+        format!("+{n}")
     } else if n < 0 {
-        format!("−{} ms", -n)
+        format!("−{}", -n)
     } else {
-        "0 ms".to_string()
+        "0".to_string()
     }
 }
 
@@ -232,15 +244,16 @@ fn color(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
-fn color_a(r: u8, g: u8, b: u8, a: u8) -> Color {
-    Color::from_rgba8(r, g, b, a)
-}
-
 #[allow(dead_code)]
 enum Align {
     Left,
     Center,
     Right,
+}
+
+fn bold_font() -> &'static Font {
+    static FONT: OnceLock<Font> = OnceLock::new();
+    FONT.get_or_init(|| Font::from_bytes(BOLD_BYTES, FontSettings::default()).expect("meter bold"))
 }
 
 fn font() -> &'static Font {
@@ -331,12 +344,11 @@ mod tests {
     }
 
     #[test]
-    fn draw_produces_opaque_and_clear_pixels() {
-        let pixels = draw(Some(-70.0), 50.0);
+    fn draw_fills_a_cream_face_with_red_outside_the_band() {
+        let pixels = draw(Some(-70.0), 100.0);
         assert_eq!(pixels.len(), (WIDTH * HEIGHT * 4) as usize);
-        assert!(pixels.chunks(4).any(|p| p[3] == 255));
-        assert!(pixels.chunks(4).any(|p| p[3] == 0));
+        assert!(pixels.chunks(4).any(|p| p[0] > 220 && p[1] > 200 && p[2] > 150 && p[3] == 255));
+        assert!(pixels.chunks(4).any(|p| p[0] < 40 && p[1] < 40 && p[2] < 40 && p[3] == 255));
         assert!(pixels.chunks(4).any(|p| p[0] > 160 && p[1] < 80 && p[3] == 255));
-        assert!(pixels.chunks(4).any(|p| p[1] > 120 && p[0] < 80 && p[3] == 255));
     }
 }
